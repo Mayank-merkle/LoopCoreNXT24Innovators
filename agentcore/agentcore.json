@@ -7,7 +7,17 @@
     "agentcore:created-by": "agentcore-cli",
     "agentcore:project-name": "LoopCoreNXT24Innovator"
   },
-  "runtimes": [],
+  "runtimes": [
+    {
+      "name": "LoopCoreNXT24Innovator",
+      "build": "CodeZip",
+      "entrypoint": "main.py",
+      "codeLocation": "app/LoopCoreNXT24Innovator/",
+      "runtimeVersion": "PYTHON_3_14",
+      "networkMode": "PUBLIC",
+      "protocol": "HTTP"
+    }
+  ],
   "memories": [],
   "knowledgeBases": [],
   "credentials": [],

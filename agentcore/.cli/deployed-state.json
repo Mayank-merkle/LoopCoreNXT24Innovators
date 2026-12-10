@@ -1,3 +1,17 @@
 {
-  "targets": {}
+  "targets": {
+    "default": {
+      "resources": {
+        "runtimes": {
+          "LoopCoreNXT24Innovator": {
+            "runtimeId": "LoopCoreNXT24Innovator_LoopCoreNXT24Innovator-J5QScs9V54",
+            "runtimeArn": "arn:aws:bedrock-agentcore:us-west-2:423643545354:runtime/LoopCoreNXT24Innovator_LoopCoreNXT24Innovator-J5QScs9V54",
+            "roleArn": "arn:aws:iam::423643545354:role/AgentCore-LoopCoreNXT24In-ApplicationAgentLoopCoreN-jcLND7XbOLp8"
+          }
+        },
+        "stackName": "AgentCore-LoopCoreNXT24Innovator-default",
+        "deployHash": "a12874c9f20d0e18"
+      }
+    }
+  }
 }

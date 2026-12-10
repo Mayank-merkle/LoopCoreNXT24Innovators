@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "name": "default",
+    "account": "423643545354",
+    "region": "us-west-2"
+  }
+]
