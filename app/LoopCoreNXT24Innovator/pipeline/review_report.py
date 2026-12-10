@@ -28,6 +28,11 @@ def render_review_markdown(feature_id: str, version: int, artifact: dict) -> str
         for f in artifact.get("code_findings", [])
     ]
 
+    contract_lines = [
+        f"**{c.get('contract', '?')}** — `{c.get('status', '?')}` — {c.get('detail', '')}"
+        for c in artifact.get("contract_compliance", [])
+    ]
+
     app_validation = artifact.get("app_validation", {}) or {}
     attempted = app_validation.get("attempted", False)
     url = app_validation.get("url") or "(none provided)"
@@ -59,6 +64,9 @@ def render_review_markdown(feature_id: str, version: int, artifact: dict) -> str
         "## Code & Security Evidence",
         "",
         _bullet_list(code_finding_lines, "No code findings."),
+        "## Design Contract Compliance",
+        "",
+        _bullet_list(contract_lines, "No contract compliance reported."),
         "## Running Application Validation",
         "",
         f"- Attempted: `{attempted}`",

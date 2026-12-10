@@ -8,9 +8,43 @@ import {
   type CustomJWTAuthorizerConfig,
   type HarnessDeploymentConfig,
 } from '@aws/agentcore-cdk';
-import { CfnOutput, Stack, type StackProps } from 'aws-cdk-lib';
+import { CfnOutput, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
+import * as fs from 'fs';
+import * as path from 'path';
+
+/**
+ * Read agentcore/.env.local (gitignored, POC-only classic PAT — see
+ * pipeline/workspace.py's docstring) for the shared git workspace's
+ * credentials, so they can be forwarded to the deployed runtime as env vars.
+ * Returns {} if the file doesn't exist, so a fresh clone of this repo with
+ * no .env.local still deploys fine (workspace.py falls back to a
+ * throwaway local scratch repo with no remote).
+ */
+function readEnvLocal(): Record<string, string> {
+  // Compiled to dist/lib/cdk-stack.js (see cdk.json's "app" + tsconfig's
+  // outDir) — three levels up from there lands back at agentcore/, where
+  // the real .env.local lives (dist/lib -> dist -> cdk -> agentcore).
+  const envPath = path.join(__dirname, '..', '..', '..', '.env.local');
+  if (!fs.existsSync(envPath)) {
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const line of fs.readFileSync(envPath, 'utf-8').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+    const idx = trimmed.indexOf('=');
+    if (idx === -1) {
+      continue;
+    }
+    result[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim();
+  }
+  return result;
+}
 
 /**
  * Harness deployment config: role-scoped fields (for IAM role + container build)
@@ -134,6 +168,39 @@ export class AgentCoreStack extends Stack {
         credentials,
         projectTags: spec.tags,
       });
+    }
+
+    // DynamoDB-backed versioned store for the pipeline's stage artifacts
+    // (pipeline/store.py's PK feature_id / SK stage_version schema). This
+    // table and the runtime role's read/write grant were previously created
+    // by hand outside this stack — a reproducibility gap: a fresh account,
+    // or `cdk destroy && cdk deploy`, would 404 on the pipeline's first
+    // write with no code-level explanation why. Both now come from source.
+    const pipelineStateTable = new dynamodb.Table(this, 'PipelineStateTable', {
+      tableName: 'loopcore-pipeline-state',
+      partitionKey: { name: 'feature_id', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'stage_version', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    for (const env of this.application.environments.values()) {
+      pipelineStateTable.grantReadWriteData(env.runtime.role);
+    }
+    new CfnOutput(this, 'PipelineStateTableName', { value: pipelineStateTable.tableName });
+
+    // Forward the shared git workspace's credentials (pipeline/workspace.py)
+    // to every agent environment, so commit_all/rollback_to can actually
+    // push to the durable remote instead of silently no-op'ing because the
+    // deployed runtime never had GITHUB_TOKEN/LOOPCORE_REPO_URL set. Without
+    // this, the previous deploy's workspace.py code was already written to
+    // use a remote but the remote was unreachable in the deployed
+    // container — the exact bug that produced the "workspace contains only
+    // .gitkeep" empty-workspace failure seen in live testing.
+    const workspaceEnv = readEnvLocal();
+    for (const [key, value] of Object.entries(workspaceEnv)) {
+      for (const env of this.application.environments.values()) {
+        env.runtime.addEnvironmentVariable(key, value);
+      }
     }
 
     // Create payment infrastructure via CFN constructs
