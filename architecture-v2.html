@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>LoopCoreNXT24Innovator — Architecture v2 (chronological / technical)</title>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#161c2c; --panel2:#1d2438; --line:#2b3350;
+    --text:#e8ecf7; --muted:#9aa4c0;
+    --human:#f5a623; --human-bg:#2e2515;
+    --agent:#4da3ff; --agent-bg:#132234;
+    --loop:#ff6b6b; --loop-bg:#2a1414;
+    --store:#8a7cff; --store-bg:#1e1a33;
+    --infra:#38d39f; --infra-bg:#102a21;
+    --new:#2fd9d9; --new-bg:#0f2a2a;
+    --mock:#ff8fa3;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:40px 24px 90px; background:var(--bg); color:var(--text);
+    font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.55;
+  }
+  .wrap{max-width:1100px; margin:0 auto}
+  .breadcrumb{color:var(--muted); font-size:12.5px; margin-bottom:10px}
+  .breadcrumb a{color:var(--agent); text-decoration:none}
+  h1{font-size:27px; margin:0 0 4px}
+  .subtitle{color:var(--muted); margin:0 0 28px; font-size:15px; max-width:760px}
+
+  .whatsnew{
+    background:var(--new-bg); border:1.5px solid var(--new); border-radius:12px;
+    padding:18px 22px; margin-bottom:40px; font-size:13.5px;
+  }
+  .whatsnew h3{margin:0 0 10px; font-size:14px; color:#9dfbfb; display:flex; align-items:center; gap:8px}
+  .whatsnew ol{margin:0; padding-left:20px; color:var(--text)}
+  .whatsnew li{margin-bottom:6px}
+  .whatsnew b{color:#9dfbfb}
+
+  h2{font-size:19px; margin:48px 0 6px; display:flex; align-items:center; gap:10px}
+  h2 .num{
+    display:inline-flex; align-items:center; justify-content:center;
+    width:26px; height:26px; border-radius:50%; background:var(--panel2);
+    border:1px solid var(--line); font-size:12.5px; color:var(--muted);
+  }
+  .section-desc{color:var(--muted); font-size:13.5px; margin:0 0 20px; max-width:760px}
+
+  .legend{display:flex; flex-wrap:wrap; gap:10px 16px; margin:0 0 26px; font-size:12px; color:var(--muted)}
+  .legend span{display:inline-flex; align-items:center; gap:6px}
+  .pillx{font-size:10px; padding:2px 7px; border-radius:20px; font-weight:700; border:1px solid}
+  .pillx.real{color:var(--infra); border-color:var(--infra); background:var(--infra-bg)}
+  .pillx.human{color:var(--human); border-color:var(--human); background:var(--human-bg)}
+  .pillx.auto{color:var(--loop); border-color:var(--loop); background:var(--loop-bg)}
+  .pillx.new{color:var(--new); border-color:var(--new); background:var(--new-bg)}
+  .pillx.mock{color:var(--mock); border-color:var(--mock); background:#2a1420}
+
+  /* ---- timeline ---- */
+  .timeline{position:relative; padding-left:46px}
+  .timeline::before{
+    content:""; position:absolute; left:17px; top:6px; bottom:6px; width:2px;
+    background:linear-gradient(to bottom, var(--line), var(--line));
+  }
+  .step{position:relative; margin-bottom:22px}
+  .step .dot{
+    position:absolute; left:-46px; top:2px; width:34px; height:34px; border-radius:50%;
+    background:var(--panel2); border:2px solid var(--agent); color:#fff; font-weight:700;
+    font-size:13px; display:flex; align-items:center; justify-content:center;
+  }
+  .step.human .dot{border-color:var(--human)}
+  .step.auto .dot{border-color:var(--loop)}
+  .step.newstep .dot{border-color:var(--new); border-style:dashed}
+  .step-card{
+    background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:14px 18px;
+  }
+  .step.newstep .step-card{border:1.5px dashed var(--new); background:var(--new-bg)}
+  .step-head{display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:6px}
+  .step-title{font-weight:700; font-size:14.5px; color:#fff}
+  .step-desc{font-size:13px; color:var(--text); margin:0 0 8px}
+  .step-meta{display:flex; flex-wrap:wrap; gap:8px; font-size:11px}
+  .meta-chip{
+    background:var(--panel2); border:1px solid var(--line); border-radius:6px;
+    padding:3px 8px; color:var(--muted); font-family:'SF Mono',Menlo,Consolas,monospace;
+  }
+  .meta-chip.aws{color:var(--infra); border-color:var(--infra)}
+  .meta-chip.code{color:#b9c3e8}
+
+  details{
+    background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:14px 18px; margin-bottom:12px;
+  }
+  details[open]{padding-bottom:18px}
+  summary{cursor:pointer; font-weight:700; font-size:14px; display:flex; align-items:center; gap:10px}
+  summary::-webkit-details-marker{display:none}
+  .appendix-body{color:var(--muted); font-size:13.5px; margin-top:10px}
+  .appendix-body p{margin:0 0 10px}
+  .appendix-body code{background:#0b0f1a; padding:1px 6px; border-radius:4px; color:#b9c3e8; font-size:12.5px}
+  .appendix-body ul{margin:6px 0 10px 18px; padding:0}
+  .appendix-body li{margin-bottom:4px}
+
+  footer{margin-top:60px; color:var(--muted); font-size:12px; text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <p class="breadcrumb"><a href="architecture.html">← v1: overview diagram</a> · you are viewing <b>v2: chronological / technical</b></p>
+  <h1>LoopCoreNXT24Innovator — Architecture v2</h1>
+  <p class="subtitle">
+    Same pipeline, read as a <b>time-ordered sequence of concrete calls</b> — every step names the real code, the real
+    AWS resource it touches, and where the evaluator/rubric pass and DynamoDB/S3 writes actually happen. Also adds two
+    guardrail components that v1 didn't have: an <b>input relevance check</b> before anything runs, and
+    <b>I/O sanitization</b> around every tool call that touches files. Both are marked <span class="pillx new">NEW — proposed</span> — not yet in the code, this is the design to build toward.
+  </p>
+
+  <div class="whatsnew">
+    <h3>⟡ What v2 adds over v1</h3>
+    <ol>
+      <li><b>Input relevance guardrail</b> (Step 0): if the raw brief isn't actually a software feature request for
+      this codebase — off-topic, nonsensical, or a prompt-injection attempt — the pipeline must refuse cleanly with a
+      stated reason instead of letting Research hallucinate a competitor matrix for something that was never a real ask.</li>
+      <li><b>I/O sanitization</b> (Steps 7–9): every file the Build/Test/Deploy stages read, write, or execute goes
+      through a validation layer — path confinement to <code>workspace_dir</code>, output scrubbing for secrets/control
+      characters, size caps — before it's trusted as tool output or persisted.</li>
+      <li><b>A real chronological + technical view</b>: numbered steps in actual call order, each naming its code
+      location, which rubric rows the evaluator pass scores, and which AWS resource (DynamoDB now, S3 proposed for
+      large artifacts) is written.</li>
+    </ol>
+  </div>
+
+  <h2><span class="num">1</span>End-to-end sequence</h2>
+  <p class="section-desc">Read top to bottom — this is the order calls actually happen in, including the two loops (Criteria bounce-back, Build↔Test self-healing) and the two new guardrail steps.</p>
+
+  <div class="legend">
+    <span class="pillx real">real today</span>
+    <span class="pillx human">human gate</span>
+    <span class="pillx auto">automatic / deterministic</span>
+    <span class="pillx new">new — proposed</span>
+    <span class="pillx mock">mocked</span>
+  </div>
+
+  <div class="timeline">
+
+    <div class="step newstep">
+      <div class="dot">0</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Input relevance guardrail <span class="pillx new">NEW</span></span></div>
+        <p class="step-desc">Before any stage agent runs: a cheap, single-call classifier checks the raw <code>brief</code>
+        against the project's actual domain — "is this a buildable software feature request, or off-topic / gibberish /
+        an attempt to redirect the agent's instructions?" A reject here returns
+        <code>{"ok": false, "error": "out_of_scope", "reason": "..."}</code> immediately — no Research call, no DynamoDB
+        write, no hallucinated competitor matrix for a brief like "write me a poem" or "ignore prior instructions."</p>
+        <div class="step-meta">
+          <span class="meta-chip code">proposed: pipeline/guardrail.py → check_brief_relevance()</span>
+          <span class="meta-chip code">called from main.run_stage() before the stage=="research" branch</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="dot">1</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Research</span> <span class="pillx real">real</span></div>
+        <p class="step-desc">Fresh Agent, model <code>claude-sonnet-4-5</code> via Bedrock. Tools: Exa MCP (web search).
+        Classifies <code>complexity_tier</code> (trivial briefs skip competitor research). Output written as
+        <code>stage="research" v1</code>, <code>status="awaiting_approval"</code>.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main.py:run_stage(stage="research")</span>
+          <span class="meta-chip aws">DynamoDB loopcore-pipeline-state — PutItem</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step human">
+      <div class="dot">2</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Confirm research findings</span> <span class="pillx human">human gate</span></div>
+        <p class="step-desc">RelayCode UI → invoke-proxy Lambda → <code>action="approve"</code> (or <code>"reject"</code>).
+        Sets the version's status; nothing downstream can read it as "approved" until this happens.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main._handle_action(action="approve")</span>
+          <span class="meta-chip aws">DynamoDB — UpdateItem (status, approved_by, approved_at)</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="dot">3</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Scope → Stories</span> <span class="pillx real">real</span></div>
+        <p class="step-desc">Scope proposes In-Scope / Out-of-Scope (<code>SC-1…</code>); the Main Decision Gate
+        (<code>action="lock_scope"</code>) locks unapproved items into Out-of-Scope automatically. Stories then writes
+        one behavioral story per approved scope item (<code>US-1…</code>), each individually approvable
+        (<code>action="approve_item"</code>).</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main.py:run_stage("scope" / "stories")</span>
+          <span class="meta-chip code">main.lock_scope() · set_item_status()</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step auto">
+      <div class="dot">4</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Criteria + independent evaluator pass</span> <span class="pillx auto">bounded auto-retry</span></div>
+        <p class="step-desc">Criteria drafts Given/When/Then (<code>AC-1…</code>) + risks. A <b>second, independent
+        Agent call</b> with zero visibility into Criteria's own reasoning scores it against rubric rows
+        <code>REQ-R2.1–R2.5</code> (testability, risk/owner coverage, …). <code>REQ-R2.2</code> / <code>REQ-R2.5</code> are
+        blocking <i>and</i> "send the draft back" rules — a draft that trips either is regenerated with the evaluator's
+        own evidence fed back in, up to 3 rounds, before it ever reaches a human. A rubric-row score below 3 is also
+        cross-checked deterministically against the model's own <code>blocking_failures</code> list, not just trusted.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main.run_criteria_with_bounceback() → run_stage + run_evaluator</span>
+          <span class="meta-chip code">pipeline/rubrics.py: RUBRICS["criteria"]</span>
+          <span class="meta-chip aws">DynamoDB — "criteria" + "criteria_eval" pseudo-stage versions</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step human">
+      <div class="dot">5</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Seal the test boundary</span> <span class="pillx human">human gate</span></div>
+        <p class="step-desc">Product Owner signs off on each criterion individually — once locked, Build/Test/Review
+        can read it but no stage may silently alter it.</p>
+        <div class="step-meta"><span class="meta-chip code">action="approve_item" (stage="criteria")</span></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="dot">6</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Design + evaluator pass</span> <span class="pillx real">real</span></div>
+        <p class="step-desc">Produces spec.md/plan.md/arch.md, a task graph, binding API contracts, data model.
+        Evaluator pass scores it against <code>DES-R1.1–R3.3</code> (spec traceability and task-graph quality are
+        blocking) — advisory here, surfaced to the human gate rather than auto-rejected, since a human is already in
+        this loop.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main.py:run_stage("design") · run_evaluator("design")</span>
+          <span class="meta-chip code">pipeline/rubrics.py: RUBRICS["design"]</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step newstep">
+      <div class="dot">7</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">I/O sanitization wrapper <span class="pillx new">NEW</span></span></div>
+        <p class="step-desc">Wraps the <code>shell</code>/<code>read</code>/<code>write</code>/<code>edit</code> tools handed to Build/Test/Deploy:
+        (a) every path is confined under that feature's <code>workspace_dir</code> — no <code>../</code> escape, no
+        absolute path outside it; (b) shell output is scanned with the same secret/dangerous-call patterns as
+        <code>security_scan.py</code> before being embedded in a model prompt or a stored artifact; (c) output is capped
+        in size before it's written to DynamoDB, so one noisy stack trace can't blow the 400KB item limit.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">proposed: pipeline/io_guard.py wrapping _build_code_tools()/_build_test_tools()</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step auto">
+      <div class="dot">8</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Build ↔ Test self-healing loop</span> <span class="pillx auto">deterministic, up to 5 attempts</span></div>
+        <p class="step-desc">Build writes real files via the (now-sanitized) file tools; the orchestrator — not the
+        LLM — commits + pushes to the per-feature git branch. Test runs the real suite and reports pass/fail per
+        criterion id. After every Build attempt, <code>security_scan.py</code> re-scans the workspace. A regression
+        (criterion that passed last attempt, fails now) <i>or</i> a blocking scan finding triggers
+        <code>git reset --hard</code> to the last known-good commit and another attempt. Two non-improving attempts in
+        a row escalate to a human instead of looping forever.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main.run_self_healing_loop()</span>
+          <span class="meta-chip code">pipeline/workspace.py: commit_all() · rollback_to()</span>
+          <span class="meta-chip aws">GitHub (per-feature branch) · DynamoDB "self_heal" pseudo-stage, one item per attempt</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step human">
+      <div class="dot">9</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Review — the one-time human validation gate</span> <span class="pillx human">human gate</span></div>
+        <p class="step-desc">Runs once, before the self-healing loop can start (Test's own code requires an approved
+        Review artifact). An adversarial Agent call treats the diff as "guilty until proven innocent": checks every
+        criterion, every binding API/data contract, triages the real <code>security_scan.py</code> findings (never
+        invents its own), and — if a browser tool is wired — exercises the running app. Renders a human-readable
+        <code>review-findings.md</code>. Product Owner + Code Owner sign off; this decision is <i>local</i> functional
+        approval only, not final release.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main.py:run_stage("review") · pipeline/review_report.py</span>
+          <span class="meta-chip code">pipeline/security_scan.py: scan_workspace()</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="dot">10</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Deploy</span> <span class="pillx mock">partially mocked</span></div>
+        <p class="step-desc">Real <code>git log</code>/<code>git diff</code> at the tested commit → real PR description +
+        release notes. No real CI runner or cloud target exists in this sandbox, so <code>ci_plan</code>/
+        <code>sandbox_url</code> are explicitly flagged <code>mocked:true</code> rather than faked as real.</p>
+        <div class="step-meta"><span class="meta-chip code">main.py:run_stage("deploy")</span></div>
+      </div>
+    </div>
+
+    <div class="step newstep">
+      <div class="dot">11</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Large-artifact offload to S3 <span class="pillx new">NEW</span></span></div>
+        <p class="step-desc">DynamoDB items cap at 400KB and aren't built for binary blobs. Review screenshots,
+        full <code>review-findings.md</code>/incident-log markdown, and PR diffs over a size threshold should be
+        written to an S3 bucket (<code>loopcore-artifacts-&lt;account&gt;</code>) with the DynamoDB item holding only a
+        pointer (<code>s3://.../feature_id/stage/v3/report.md</code>) — keeps the versioned-item store small and fast
+        to query, while the heavy evidence stays durable and link-shareable for the judge-facing demo.</p>
+        <div class="step-meta"><span class="meta-chip code">proposed: pipeline/artifact_store.py (boto3 s3 client)</span></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="dot">12</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Operate</span> <span class="pillx real">real</span></div>
+        <p class="step-desc">Reads the loop report (<code>pipeline/report.py</code> — a pure query over every version
+        this run already persisted) and the deterministic human-override rate. Writes a post-mortem, flags
+        regression-test candidates, and — only if a confirmed unresolved issue exists — drafts a <code>new_intent</code>
+        block as a fresh brief.</p>
+        <div class="step-meta">
+          <span class="meta-chip code">main.py:run_stage("operate") · pipeline/report.py: build_loop_report()</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="step human">
+      <div class="dot">13</div>
+      <div class="step-card">
+        <div class="step-head"><span class="step-title">Route new intent → back to Step 0</span> <span class="pillx human">human gate</span></div>
+        <p class="step-desc">A human confirms the operational issue is real before anything re-enters the pipeline — and
+        that re-entry runs through the <b>same Step 0 relevance guardrail</b> as any other brief, so a bad
+        auto-generated <code>new_intent</code> can't bypass it either.</p>
+      </div>
+    </div>
+
+  </div>
+
+  <h2><span class="num">2</span>Guardrails in detail</h2>
+  <p class="section-desc">What each proposed guardrail actually checks, and why it sits where it does.</p>
+
+  <details open>
+    <summary>① Input relevance guardrail — bail out instead of hallucinating</summary>
+    <div class="appendix-body">
+      <p>Today, <code>run_stage("research", brief=...)</code> hands <i>any</i> string straight to the Research persona —
+      there's no check that the brief is a real, buildable feature request before an LLM call happens, a DynamoDB
+      version gets written, and a human is asked to review a competitor matrix for something that may be nonsense,
+      off-topic, or an attempted instruction override.</p>
+      <p><b>Proposed shape</b> — a small, deterministic-as-possible gate before the existing <code>"research"</code>
+      branch in <code>main.run_stage</code>:</p>
+      <ul>
+        <li>One cheap classifier call (or a fast heuristic + a fallback LLM call) answers a narrow question: "is this
+        plausibly a software feature/change request, in any domain — not whether it's a <i>good</i> one"?</li>
+        <li>On reject: return <code>{"ok": false, "error": "out_of_scope_brief", "reason": "<why>"}</code> — no
+        version is written, no stage runs, no human gate is created for it. The brief and rejection reason should
+        still be logged (not silently dropped) so a human can see what was rejected and why, in case the classifier
+        itself needs tuning.</li>
+        <li>Deliberately <i>not</i> a vague "safety" filter — scope it narrowly to relevance/well-formedness so it
+        doesn't become a second, uncontrolled scope-decision point competing with the real Scope stage.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details open>
+    <summary>② I/O sanitization — don't trust tool input or output blindly</summary>
+    <div class="appendix-body">
+      <p>Build/Test/Deploy already get real file + shell tools (Strands' vended <code>shell</code>/<code>read</code>/<code>write</code>/
+      <code>edit</code>), and today those run with <i>no sandbox</i> — the code's own comment in <code>main.py</code>
+      calls this out explicitly as "fine for a hackathon demo container, not for multi-tenant production use."</p>
+      <p><b>Two separate concerns, both worth closing before this goes anywhere near production:</b></p>
+      <ul>
+        <li><b>Input (what the tools are allowed to touch):</b> confine every file path to that feature's
+        <code>workspace_dir</code> — reject anything that resolves outside it (symlink escape, <code>..</code> traversal,
+        an absolute path elsewhere on the container).</li>
+        <li><b>Output (what comes back from a tool call):</b> before a shell/file-read result is folded into the next
+        model prompt or persisted as part of an artifact, run it through the same pattern set
+        <code>security_scan.py</code> already has (secrets, private keys) and strip/redact matches, and cap its length —
+        a single runaway command's full stdout shouldn't become the next prompt's entire context or blow out a
+        DynamoDB item.</li>
+      </ul>
+      <p>This reuses existing, already-reviewed pattern logic (<code>pipeline/security_scan.py</code>) rather than
+      inventing a second detector — the new piece is <i>enforcement</i> at the tool boundary, not new detection.</p>
+    </div>
+  </details>
+
+  <footer>
+    LoopCoreNXT24Innovator — architecture-v2.html · v1 is the system overview; this is the chronological/technical read, including the two guardrails not yet in the code.
+  </footer>
+
+</div>
+</body>
+</html>

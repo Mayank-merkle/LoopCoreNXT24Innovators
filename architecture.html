@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>LoopCoreNXT24Innovator — Architecture</title>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#161c2c; --panel2:#1d2438; --line:#2b3350;
+    --text:#e8ecf7; --muted:#9aa4c0;
+    --human:#f5a623; --human-bg:#2e2515;
+    --agent:#4da3ff; --agent-bg:#132234;
+    --loop:#ff6b6b; --loop-bg:#2a1414;
+    --store:#8a7cff; --store-bg:#1e1a33;
+    --infra:#38d39f; --infra-bg:#102a21;
+    --mock:#ff8fa3;
+    radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:40px 24px 80px; background:var(--bg); color:var(--text);
+    font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.5;
+  }
+  .wrap{max-width:1180px; margin:0 auto}
+  h1{font-size:28px; margin:0 0 4px}
+  .subtitle{color:var(--muted); margin:0 0 36px; font-size:15px}
+  h2{font-size:20px; margin:56px 0 6px; display:flex; align-items:center; gap:10px}
+  h2 .num{
+    display:inline-flex; align-items:center; justify-content:center;
+    width:28px; height:28px; border-radius:50%; background:var(--panel2);
+    border:1px solid var(--line); font-size:13px; color:var(--muted);
+  }
+  .section-desc{color:var(--muted); font-size:14px; margin:0 0 24px; max-width:820px}
+  .legend{display:flex; flex-wrap:wrap; gap:10px 18px; margin:0 0 20px; font-size:12.5px; color:var(--muted)}
+  .legend span{display:inline-flex; align-items:center; gap:6px}
+  .swatch{width:12px; height:12px; border-radius:3px; display:inline-block}
+
+  /* ---- Pipeline diagram ---- */
+  .pipeline{
+    background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+    padding:28px 24px; position:relative;
+  }
+  .stage-row{display:flex; align-items:stretch; gap:0; flex-wrap:wrap}
+  .stage-col{
+    flex:1 1 200px; min-width:168px; display:flex; flex-direction:column; align-items:center;
+    position:relative; padding:0 6px 28px;
+  }
+  .stage-card{
+    width:100%; background:var(--agent-bg); border:1.5px solid var(--agent);
+    border-radius:10px; padding:12px 12px 10px; font-size:12.5px;
+  }
+  .stage-card .title{font-weight:700; font-size:13.5px; margin:0 0 4px; color:#fff}
+  .stage-card .desc{color:var(--muted); font-size:11.5px; margin:0 0 8px; min-height:48px}
+  .gate{
+    margin-top:8px; font-size:11px; border-radius:6px; padding:5px 7px;
+    background:var(--human-bg); border:1px solid var(--human); color:#ffd9a0;
+  }
+  .gate.auto{background:var(--loop-bg); border-color:var(--loop); color:#ffc0c0}
+  .arrow-right{
+    display:flex; align-items:center; justify-content:center; color:var(--muted);
+    font-size:20px; padding-top:40px; flex:0 0 18px;
+  }
+  @media (max-width:980px){ .arrow-right{display:none} }
+
+  .loop-note{
+    margin-top:18px; background:var(--loop-bg); border:1px dashed var(--loop);
+    border-radius:10px; padding:12px 16px; font-size:12.5px; color:#ffc9c9;
+  }
+  .loop-note b{color:#fff}
+  .loop-note code{background:#1a0f0f; padding:1px 5px; border-radius:4px; color:#ffb3b3}
+
+  /* ---- Deployment diagram ---- */
+  .deploy{
+    background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+    padding:32px 28px;
+  }
+  .col3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:18px; align-items:start}
+  @media (max-width:860px){ .col3{grid-template-columns:1fr} }
+  .box{
+    border-radius:10px; padding:14px 16px; font-size:13px; border:1.5px solid var(--line);
+    background:var(--panel2);
+  }
+  .box h4{margin:0 0 6px; font-size:13.5px; display:flex; align-items:center; gap:7px}
+  .box p{margin:0; color:var(--muted); font-size:12px}
+  .box .tag{
+    font-size:10px; text-transform:uppercase; letter-spacing:.04em; padding:2px 7px;
+    border-radius:20px; font-weight:700;
+  }
+  .tag.human{background:var(--human-bg); color:var(--human); border:1px solid var(--human)}
+  .tag.agent{background:var(--agent-bg); color:var(--agent); border:1px solid var(--agent)}
+  .tag.store{background:var(--store-bg); color:var(--store); border:1px solid var(--store)}
+  .tag.infra{background:var(--infra-bg); color:var(--infra); border:1px solid var(--infra)}
+
+  .flow-down{text-align:center; color:var(--muted); font-size:22px; margin:6px 0}
+  .side-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-top:22px}
+  @media (max-width:860px){ .side-grid{grid-template-columns:1fr 1fr} }
+
+  /* ---- status table ---- */
+  table{width:100%; border-collapse:collapse; font-size:13px; margin-top:8px}
+  th,td{text-align:left; padding:9px 12px; border-bottom:1px solid var(--line)}
+  th{color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.03em}
+  td.status{font-weight:600}
+  .status-real{color:var(--infra)}
+  .status-mock{color:var(--mock)}
+  .status-partial{color:var(--human)}
+
+  /* ---- appendix ---- */
+  details{
+    background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:14px 18px; margin-bottom:12px;
+  }
+  details[open]{padding-bottom:18px}
+  summary{cursor:pointer; font-weight:700; font-size:14.5px; display:flex; align-items:center; gap:10px}
+  summary::-webkit-details-marker{display:none}
+  summary .pill{
+    font-size:10.5px; padding:2px 8px; border-radius:20px; font-weight:700;
+    background:var(--agent-bg); color:var(--agent); border:1px solid var(--agent);
+  }
+  summary .pill.unused{background:#2a2a1a; color:#d8cf6a; border:1px solid #6b6530}
+  .appendix-body{color:var(--muted); font-size:13.5px; margin-top:10px}
+  .appendix-body p{margin:0 0 10px}
+  .appendix-body code{background:#0b0f1a; padding:1px 6px; border-radius:4px; color:#b9c3e8; font-size:12.5px}
+  .appendix-body ul{margin:6px 0 10px 18px; padding:0}
+  .appendix-body li{margin-bottom:4px}
+
+  footer{margin-top:60px; color:var(--muted); font-size:12px; text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <p style="color:var(--muted); font-size:12.5px; margin:0 0 10px"><b>v1: system overview</b> · <a href="architecture-v2.html" style="color:var(--agent); text-decoration:none">see v2 →</a> (chronological/technical, + input &amp; I/O guardrails)</p>
+  <h1>LoopCoreNXT24Innovator</h1>
+  <p class="subtitle">AI-driven SDLC engine with Loop Engineering — architecture working doc. Edit this file directly as the design evolves.</p>
+
+  <!-- ============ SECTION 1: PIPELINE ============ -->
+  <h2><span class="num">1</span>The 10-stage pipeline</h2>
+  <p class="section-desc">
+    Every stage is a <b>fresh, stateless Agent call</b> (<code>main.run_stage</code>) — no shared chat history across stages.
+    Each one receives only the previous stage's <b>human-approved</b> artifact as input, which keeps every retry a clean,
+    independent attempt and keeps the whole chain auditable. <code>pipeline/store.py</code> (DynamoDB) is the single
+    source of truth for every version of every stage's artifact.
+  </p>
+  <div class="legend">
+    <span><span class="swatch" style="background:var(--agent)"></span> Agent-generated stage</span>
+    <span><span class="swatch" style="background:var(--human)"></span> Human-in-the-loop gate</span>
+    <span><span class="swatch" style="background:var(--loop)"></span> Automatic / no human in the loop</span>
+  </div>
+
+  <div class="pipeline">
+    <div class="stage-row">
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">1. Research</p>
+          <p class="desc">Competitor matrix + cited findings from the raw feature brief. Trivial briefs skip research entirely.</p>
+          <div class="gate">👤 Confirm findings subset</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">2. Scope</p>
+          <p class="desc">In-scope / out-of-scope list, each item with a stable id (SC-1…).</p>
+          <div class="gate">👤 Main Decision Gate — lock scope</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">3. Stories</p>
+          <p class="desc">One behavioral user story per approved scope item (US-1…).</p>
+          <div class="gate">👤 Approve each story</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">4. Criteria</p>
+          <p class="desc">Given/When/Then acceptance criteria (AC-1…) + risks w/ owners. Untestable criterion or ownerless risk → auto bounce-back.</p>
+          <div class="gate auto">⚙ Evaluator bounce-back (cap 3) → then human sign-off</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">5. Design</p>
+          <p class="desc">spec.md / plan.md / arch.md, task graph, binding API contracts, data model.</p>
+          <div class="gate">👤 Review before build</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">6. Build</p>
+          <p class="desc">Real file/shell tools write code into the git workspace. Orchestrator (not the LLM) commits + pushes.</p>
+          <div class="gate auto">⚙ Inside self-healing loop</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">7. Review</p>
+          <p class="desc">Adversarial read of the diff vs. criteria + contracts + a real static security scan. Optional browser check of a running URL.</p>
+          <div class="gate">👤 Product Owner + Code Owner sign-off</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">8. Test</p>
+          <p class="desc">Real shell tool runs the test suite against the workspace commit; reports pass/fail per criterion id.</p>
+          <div class="gate auto">⚙ Inside self-healing loop</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col">
+        <div class="stage-card">
+          <p class="title">9. Deploy</p>
+          <p class="desc">Real git log/diff → PR description + release notes. No real CI/cloud target — explicitly marked <code>mocked:true</code>.</p>
+          <div class="gate">👤 Final Sign-Off Gate</div>
+        </div>
+      </div>
+      <div class="arrow-right">→</div>
+
+      <div class="stage-col" style="padding-bottom:0">
+        <div class="stage-card">
+          <p class="title">10. Operate</p>
+          <p class="desc">Post-mortem over the loop report + override rate. Confirmed issue → drafts a new <code>intent</code> back to Research.</p>
+          <div class="gate">👤 Confirm + route new intent</div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="loop-note">
+      <b>Self-healing loop</b> (<code>run_self_healing_loop</code>, deterministic — not an LLM decision): after Review's one-time
+      human sign-off, Build ↔ Test iterate automatically up to <code>LOOP_CAP = 5</code> attempts. Each attempt also re-runs the
+      static security scan. A <b>regression</b> (a previously-passing criterion now failing) or a <b>blocking security finding</b>
+      triggers an immediate <code>git reset --hard</code> rollback to the last known-good commit and another attempt. Two
+      consecutive non-improving attempts (<code>SELF_HEAL_STALL_LIMIT = 2</code>) → escalate to a human instead of looping forever.
+      Every attempt is logged under the <code>self_heal</code> pseudo-stage so the loop report traces back to real commits,
+      real test output, and real scan findings.
+    </div>
+  </div>
+
+  <!-- ============ SECTION 2: DEPLOYMENT ============ -->
+  <h2><span class="num">2</span>Where it actually runs</h2>
+  <p class="section-desc">
+    One deployed Strands agent (<code>app/LoopCoreNXT24Innovator/main.py</code>) holds <em>all ten stage personas</em> —
+    which persona runs is picked at invoke time by the <code>action</code>/<code>stage</code> fields in the request payload, not
+    by deploying ten separate agents.
+  </p>
+
+  <div class="deploy">
+    <div class="box" style="margin-bottom:22px">
+      <h4><span class="tag human">Human</span> RelayCode UI</h4>
+      <p>Next.js approval-portal frontend (<code>web/</code>), served from this sandbox via CloudFront at <code>/app/8510/</code>.
+      Today only <b>Scope / Stories / Criteria</b> read &amp; write real pipeline state — see the Status table below.</p>
+    </div>
+    <div class="flow-down">↓ HTTPS POST</div>
+
+    <div class="box" style="margin-bottom:22px">
+      <h4><span class="tag infra">AWS</span> Invoke-proxy Lambda (Function URL)</h4>
+      <p>The one server-side hop holding IAM creds for <code>bedrock-agentcore:InvokeAgentRuntime</code> — a browser can't
+      SigV4-sign that call itself. Forwards the JSON payload as-is, parses the SSE-style streamed reply back into plain JSON.</p>
+    </div>
+    <div class="flow-down">↓ InvokeAgentRuntime</div>
+
+    <div class="box" style="margin-bottom:22px; border-color:var(--agent)">
+      <h4><span class="tag agent">Agent</span> AgentCore Runtime — LoopCoreNXT24Innovator</h4>
+      <p>CodeZip build, Python 3.14, Strands agent (<code>main.py</code>). Routes every call to the right stage persona,
+      owns all pipeline control flow (self-healing loop, bounce-back, HITL gating) — none of that logic is left to the LLM.</p>
+    </div>
+
+    <div class="side-grid">
+      <div class="box">
+        <h4><span class="tag infra">Bedrock</span> Model</h4>
+        <p>Every stage persona + evaluator call goes through <code>model/load.py</code> →
+        <code>global.anthropic.claude-sonnet-4-5</code> via Amazon Bedrock.</p>
+      </div>
+      <div class="box">
+        <h4><span class="tag store">DynamoDB</span> Pipeline state</h4>
+        <p><code>loopcore-pipeline-state</code> table. Every stage/evaluator/self-heal version, per-item approvals,
+        conversations — the single versioned record of the whole run.</p>
+      </div>
+      <div class="box">
+        <h4><span class="tag infra">GitHub</span> Feature workspace</h4>
+        <p>Build/Test/Deploy operate on a real cloned repo + per-feature branch (<code>pipeline/workspace.py</code>),
+        auth'd with a shared classic PAT. Real commits, real rollback via <code>git reset --hard</code>.</p>
+      </div>
+      <div class="box">
+        <h4><span class="tag agent">MCP</span> Exa research tool</h4>
+        <p>Streamable-HTTP MCP client wired only into the Research stage's tool list — the one external
+        "web-research indexer" the brief's MCP-grounding requirement currently covers.</p>
+      </div>
+    </div>
+
+    <p style="margin-top:22px; color:var(--muted); font-size:12.5px">
+      All of this is provisioned by one CDK stack (<code>agentcore/cdk/lib/cdk-stack.ts</code>): the AgentCore L3 constructs
+      for the runtime + IAM role, the DynamoDB table (with its read/write grant), and the invoke-proxy Lambda — so
+      <code>cdk destroy &amp;&amp; cdk deploy</code> reproduces the whole thing from source, nothing is hand-created outside it.
+    </p>
+  </div>
+
+  <!-- ============ SECTION 3: STATUS ============ -->
+  <h2><span class="num">3</span>What's real vs. mocked today</h2>
+  <p class="section-desc">Mandatory disclosure, per the brief's submission checklist — don't let a demo imply more than is wired up.</p>
+  <table>
+    <tr><th>Piece</th><th>Status</th><th>Detail</th></tr>
+    <tr>
+      <td>Research → Criteria stages</td><td class="status real status">Real</td>
+      <td>Full LLM generation + DynamoDB persistence + RelayCode UI read/write.</td>
+    </tr>
+    <tr>
+      <td>Design / Build / Review / Test</td><td class="status partial">Real backend, UI not wired</td>
+      <td>Fully functional via direct agent invocation; RelayCode UI doesn't call these actions yet (see <code>web-vs-backend-mapping.html</code>).</td>
+    </tr>
+    <tr>
+      <td>Self-healing loop</td><td class="status real">Real</td>
+      <td>Deterministic Build↔Test loop, real git rollback, real static security scan every attempt.</td>
+    </tr>
+    <tr>
+      <td>Criteria bounce-back evaluator</td><td class="status mock">Broken</td>
+      <td>Currently crashes with a KeyError on every call — <code>eval_item["blocking_failures"]</code> reads the wrong nesting level. (Flagged in the earlier code review; fix pending.)</td>
+    </tr>
+    <tr>
+      <td>Review stage's browser-based app validation</td><td class="status mock">Mocked / skipped</td>
+      <td><code>strands-agents-tools</code> dropped <code>AgentCoreBrowser</code> in v0.9.0 with no replacement yet — Review always reports app validation as skipped rather than fabricating it.</td>
+    </tr>
+    <tr>
+      <td>Deploy stage's CI/CD + cloud sandbox</td><td class="status mock">Mocked</td>
+      <td>Real PR description from real git history, but <code>ci_plan</code>/<code>sandbox_url</code> are explicitly marked <code>mocked:true</code> — no real CI system or cloud target wired up.</td>
+    </tr>
+    <tr>
+      <td>MCP grounding</td><td class="status partial">Partial</td>
+      <td>Only Research has an MCP tool (Exa web search). The brief also calls for issue-tracker / source-repo / CI-sandbox / doc-vault MCP servers — not yet present.</td>
+    </tr>
+  </table>
+
+  <!-- ============ APPENDIX ============ -->
+  <h2><span class="num">A</span>Appendix — AWS components used here</h2>
+  <p class="section-desc">What each AWS piece in this stack actually is, and why it's the right fit. "Not used yet" items are AgentCore capabilities this project could adopt but currently doesn't (<code>agentcore.json</code>'s <code>memories</code>, <code>agentCoreGateways</code>, etc. are all empty arrays today).</p>
+
+  <details open>
+    <summary>Amazon Bedrock <span class="pill">used</span></summary>
+    <div class="appendix-body">
+      <p>AWS's managed service for calling foundation models (Claude, Llama, Titan, etc.) over a single API, with no model
+      hosting of your own. This project's every stage persona and evaluator goes through Bedrock to call
+      <code>claude-sonnet-4-5</code> — <code>strands.models.bedrock.BedrockModel</code> wraps the Bedrock Converse API.
+      Auth is plain IAM (the runtime's execution role), no separate API key.</p>
+    </div>
+  </details>
+
+  <details open>
+    <summary>Amazon Bedrock AgentCore — Runtime <span class="pill">used</span></summary>
+    <div class="appendix-body">
+      <p>The managed hosting layer for agents: you give it an entrypoint (<code>main.py</code>'s <code>@app.entrypoint</code>
+      function) and a build type (<code>CodeZip</code> here — a zipped Python package, vs. <code>Container</code> for a
+      Docker image), and it runs your agent as an HTTP/MCP/A2A service with session isolation, without you managing
+      servers. <code>bedrock_agentcore.runtime.BedrockAgentCoreApp</code> is the SDK wrapper used in <code>main.py</code>.</p>
+      <p><b>Two different boto3 clients</b> matter here and are a common source of "resource not found" confusion:</p>
+      <ul>
+        <li><code>boto3.client('bedrock-agentcore-control')</code> — the control plane: create/list/delete runtimes, memory stores, gateways.</li>
+        <li><code>boto3.client('bedrock-agentcore')</code> — the data plane: actually invoke a running agent (<code>invoke_agent_runtime</code>, used by the invoke-proxy Lambda), write memory, execute code.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>AWS Lambda (+ Function URL) <span class="pill">used</span></summary>
+    <div class="appendix-body">
+      <p>Serverless compute that runs a function on demand with no managed server. Here it's the <code>invoke-proxy</code>
+      function — the only component holding IAM credentials for <code>InvokeAgentRuntime</code>, exposed to the browser
+      through a <b>Function URL</b> (a built-in Lambda feature that gives a function its own public HTTPS endpoint, used
+      here instead of API Gateway to keep the allowed-services list simple).</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Amazon DynamoDB <span class="pill">used</span></summary>
+    <div class="appendix-body">
+      <p>Managed NoSQL key-value/document store, no servers to size or patch. The <code>loopcore-pipeline-state</code> table
+      is the versioned record of everything the pipeline produces: partition key <code>feature_id</code>, sort key
+      <code>stage#v&lt;n&gt;</code> — so every version of every stage for every feature is independently addressable and
+      queryable (<code>pipeline/store.py</code>). Billed pay-per-request, so there's no capacity to provision for a hackathon's traffic.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>AWS CDK <span class="pill">used</span></summary>
+    <div class="appendix-body">
+      <p>Infrastructure-as-code: TypeScript here (<code>agentcore/cdk/lib/cdk-stack.ts</code>) compiles down to a
+      CloudFormation template that provisions everything — the AgentCore runtime + IAM role (via AWS's own L3
+      <code>@aws/agentcore-cdk</code> constructs), the DynamoDB table, and the invoke-proxy Lambda — in one reproducible
+      deploy. This is also why the project's own CLAUDE.md insists on running <code>tsc -p .</code> before
+      <code>cdk deploy</code>: skip it and CDK silently deploys from a stale compiled <code>dist/</code>.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Amazon CloudFront <span class="pill">used (workshop environment, not the deployed stack)</span></summary>
+    <div class="appendix-body">
+      <p>AWS's CDN / reverse-proxy service. In this sandbox it's what makes the Next.js RelayCode UI reachable from a
+      normal browser outside the sandbox, at <code>$WORKSHOP_URL/app/8510/</code> — it is <i>not</i> part of the
+      CDK-deployed production stack itself, just this workshop's way of exposing a locally-running dev server.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>Model Context Protocol (MCP) <span class="pill">used, partially</span></summary>
+    <div class="appendix-body">
+      <p>An open protocol for exposing tools/context to an LLM agent over a standard interface, instead of bespoke
+      per-tool glue code. This project wires one streamable-HTTP MCP server (Exa, a web-search/crawl service) into the
+      Research stage only (<code>mcp_client/client.py</code>). The brief's "MCP grounding" requirement calls for more —
+      issue tracker, source-repo, CI-sandbox, internal docs — which aren't wired up yet.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>AgentCore Memory <span class="pill unused">not used yet</span></summary>
+    <div class="appendix-body">
+      <p>A managed, persistent store for an agent's long-term/semantic memory across sessions (user preferences, facts
+      learned over time), separate from a single conversation's message history. This project's state persistence need
+      is already met by the DynamoDB versioned store, which is why no AgentCore Memory resource is configured
+      (<code>agentcore.json</code>'s <code>memories: []</code>). Would matter if, e.g., Research wanted to remember a
+      past feature's findings across unrelated features.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>AgentCore Gateway <span class="pill unused">not used yet</span></summary>
+    <div class="appendix-body">
+      <p>A managed MCP gateway that turns existing APIs/Lambdas/OpenAPI specs into tools an agent can call, with
+      built-in auth handling and (optionally) Cedar policies restricting which tools a given caller may use. This
+      project currently gives tools to agents directly (Strands' vended <code>shell</code>/<code>read</code>/<code>write</code>/<code>edit</code>
+      tools, plus the one Exa MCP client) rather than through a Gateway. Relevant if the brief's "issue tracker" /
+      "CI execution sandbox" MCP requirements get built as real external services later — a Gateway would be the
+      natural place to front them.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>AgentCore Identity / credential vault <span class="pill unused">not used yet</span></summary>
+    <div class="appendix-body">
+      <p>Managed, encrypted storage for outbound credentials (API keys, OAuth tokens) that an agent needs at runtime,
+      so secrets never sit in plaintext env vars. This project's own code (<code>pipeline/workspace.py</code>) explicitly
+      flags its current GitHub PAT handling as a "POC-interim" shortcut that should move to this before any real
+      multi-tenant use — right now the token is a plain <code>GITHUB_TOKEN</code> env var forwarded from
+      <code>agentcore/.env.local</code> at deploy time.</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>AgentCore Evaluators / Online Eval <span class="pill unused">not used yet</span></summary>
+    <div class="appendix-body">
+      <p>AgentCore's own managed LLM-as-judge / code-based evaluation and continuous online-eval pipeline for a deployed
+      agent. This project implements its own evaluator pattern by hand instead (<code>main.run_evaluator</code>, a second,
+      independent Agent call auditing a stage's artifact against a rubric) — functionally similar in spirit, but not
+      the managed AgentCore resource (<code>agentcore.json</code>'s <code>evaluators: []</code>, <code>onlineEvalConfigs: []</code>).</p>
+    </div>
+  </details>
+
+  <footer>
+    LoopCoreNXT24Innovator — architecture.html · generated for the hackathon submission, meant to be edited directly as the design changes.
+  </footer>
+
+</div>
+</body>
+</html>

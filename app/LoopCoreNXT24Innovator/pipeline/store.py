@@ -100,6 +100,24 @@ def put_version(
     return item
 
 
+def delete_stage_versions(feature_id: str, stage: str) -> int:
+    """Delete every stored version of a stage for a feature.
+
+    Used to clear a stage that hit the LOOP_CAP escalation with no approved
+    version — the cap is a hard ceiling on raw attempt count (see
+    main.LOOP_CAP), not something that resets on its own, so a human has to
+    explicitly decide to clear history before that stage can run again.
+    Returns the number of versions deleted.
+    """
+    resp = _get_table().query(
+        KeyConditionExpression=Key("feature_id").eq(feature_id) & Key("stage_version").begins_with(f"{stage}#v"),
+    )
+    items = resp.get("Items", [])
+    for item in items:
+        _get_table().delete_item(Key={"feature_id": feature_id, "stage_version": item["stage_version"]})
+    return len(items)
+
+
 def set_status(feature_id: str, stage: str, version: int, status: str, approved_by: str | None = None) -> None:
     update_expr = "SET #s = :status"
     expr_values = {":status": status}

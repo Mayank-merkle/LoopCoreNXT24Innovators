@@ -538,48 +538,64 @@ def run_evaluator(feature_id: str, stage: str) -> dict:
     return _decimal_to_native(item)
 
 
-CRITERIA_BOUNCEBACK_CAP = 3  # mirrors REQ-R1.5's own precedent: "re-fetch loop capped at 3 rounds"
+BOUNCEBACK_CAP = 3  # mirrors REQ-R1.5's own precedent: "re-fetch loop capped at 3 rounds"
+
+# Stages whose rubric marks at least one row sends_draft_back=True — these
+# get the bounded auto-retry treatment automatically from run_stage (see
+# _handle_action's run_stage branch), not just an advisory evaluator finding
+# a human might miss. Computed from the rubric data itself (pipeline/
+# rubrics.py), not hand-maintained here, so adding a sends_draft_back row to
+# any stage's rubric is enough to opt that stage in — no second place to
+# remember to update.
+AUTO_BOUNCEBACK_STAGES = tuple(
+    stage for stage in pipeline_rubrics.RUBRICS if pipeline_rubrics.bounce_back_ids(stage)
+)
 
 
-def run_criteria_with_bounceback(feature_id: str) -> dict:
-    """Bounded auto-retry for Criteria — a different pattern from the advisory
-    evaluator every other EVALUATOR_STAGES member uses.
+def run_stage_with_bounceback(
+    feature_id: str, stage: str, brief: str | None = None, app_url: str | None = None
+) -> dict:
+    """Bounded auto-retry for any stage whose rubric has a sends_draft_back row.
 
-    REQ-R2.2 ("untestable criterion sends draft back") and REQ-R2.5
-    ("ownerless risk sends draft back") are explicit send-it-back rules, not
-    just findings for a human to notice later. So unlike every other
-    evaluator-gated stage, a Criteria draft that trips one of these never
-    reaches the human approval gate as-is: it's deterministically
-    regenerated with the evaluator's own evidence fed back in, up to a
-    bounded cap — the same "retry, then escalate to a human" shape as the
-    self-healing loop, just wired to Criteria + its own evaluator instead
-    of Build + Test.
+    Originally Criteria-only (REQ-R2.2 "untestable criterion sends draft
+    back", REQ-R2.5 "ownerless risk sends draft back"); generalized so
+    Design's DES-R1.6 ("scope proportionality sends draft back" — an
+    overbuilt design that invents infrastructure the criteria never asked
+    for) gets the exact same treatment instead of only an advisory finding
+    a human could miss at the approval gate.
+
+    A send-it-back row is a stage's own explicit rule, not just a finding
+    for a human to notice later — so a draft that trips one never reaches
+    the human approval gate as-is: it's deterministically regenerated with
+    the evaluator's own evidence fed back in, up to a bounded cap, the same
+    "retry, then escalate to a human" shape as the self-healing loop.
 
     A draft that *doesn't* trip one of these still goes through the normal
     human approve/approve_item gate — this only stops a known-defective
     draft from ever reaching that gate, it never substitutes for it.
     """
-    bounce_back_ids = pipeline_rubrics.bounce_back_ids("criteria")
+    bounce_back_ids = pipeline_rubrics.bounce_back_ids(stage)
     attempts = []
     feedback = None
 
-    for attempt in range(1, CRITERIA_BOUNCEBACK_CAP + 1):
-        item = run_stage(feature_id, "criteria", feedback=feedback)
-        eval_item = run_evaluator(feature_id, "criteria")
-        tripped = [f for f in eval_item["blocking_failures"] if f in bounce_back_ids]
+    for attempt in range(1, BOUNCEBACK_CAP + 1):
+        item = run_stage(feature_id, stage, brief=brief, app_url=app_url, feedback=feedback)
+        eval_item = run_evaluator(feature_id, stage)
+        eval_artifact = eval_item["artifact"]
+        tripped = [f for f in eval_artifact["blocking_failures"] if f in bounce_back_ids]
         attempts.append({
             "attempt": attempt,
-            "criteria_version": item["version"],
+            "stage_version": item["version"],
             "eval_version": eval_item["version"],
             "tripped_bounce_back_ids": tripped,
         })
 
         if not tripped:
-            return {"status": "ready_for_human_review", "version": item["version"], "attempts": attempts}
+            return {"status": "ready_for_human_review", "item": item, "attempts": attempts}
 
         evidence = [
             f"{row['id']}: {row.get('evidence', '')}"
-            for row in eval_item.get("rubric_scores", [])
+            for row in eval_artifact.get("rubric_scores", [])
             if row.get("id") in tripped
         ]
         feedback = (
@@ -587,14 +603,25 @@ def run_criteria_with_bounceback(feature_id: str) -> dict:
             f"tripped: {', '.join(tripped)}. Specific evidence from the independent evaluator — "
             + " | ".join(evidence) + " — fix exactly these issues, don't rewrite everything from scratch."
         )
-        pipeline_store.set_status(feature_id, "criteria", item["version"], "auto_bounced_back")
+        pipeline_store.set_status(feature_id, stage, item["version"], "auto_bounced_back")
 
     # Cap reached without a clean draft — surface this prominently to a human
     # rather than silently looping forever or silently dropping it (per the
     # brief: blocking rules auto-act only where there's no human in the loop;
     # once a human is involved, surface, don't auto-reject).
-    pipeline_store.set_status(feature_id, "criteria", attempts[-1]["criteria_version"], "escalated_with_known_issues")
-    return {"status": "escalated", "attempts": attempts}
+    pipeline_store.set_status(feature_id, stage, item["version"], "escalated_with_known_issues")
+    return {"status": "escalated", "item": item, "attempts": attempts}
+
+
+def run_criteria_with_bounceback(feature_id: str) -> dict:
+    """Kept for the existing 'run_criteria_with_bounceback' action's exact
+    response shape — delegates to the generalized run_stage_with_bounceback.
+    """
+    result = run_stage_with_bounceback(feature_id, "criteria")
+    out = {"status": result["status"], "attempts": result["attempts"]}
+    if result["status"] == "ready_for_human_review":
+        out["version"] = result["item"]["version"]
+    return out
 
 
 # Stages a human can have an interactive discussion with before finalizing,
@@ -772,8 +799,22 @@ def run_self_healing_loop(feature_id: str) -> dict:
     stall_count = 0
     attempts = []
 
+    # Run-level marker, separate from the per-attempt 'self_heal' versions
+    # below. This whole function can run for several minutes (up to LOOP_CAP
+    # Build+Test attempts) — long enough that a caller invoking this over
+    # HTTP (the invoke-proxy Lambda) dispatches it asynchronously and expects
+    # a polling UI to watch progress via get_state instead of waiting on this
+    # function's return value. That polling needs one clear signal for
+    # "is a loop currently in flight for this feature", which per-attempt
+    # records alone don't give — there's no 'self_heal' version at all until
+    # the first attempt finishes, and no way to tell "still running" from
+    # "nothing has started" by looking at old attempts alone.
+    run_marker = pipeline_store.put_version(feature_id, "self_heal_run", {"status": "running"}, status="running")
+    run_version = run_marker["version"]
+
     def _finish(status: str, reason: str) -> dict:
         incident_log = self_heal_report.render_self_heal_log(feature_id, attempts, status, reason)
+        pipeline_store.set_status(feature_id, "self_heal_run", run_version, status)
         return {"status": status, "reason": reason, "attempts": attempts, "incident_log_markdown": incident_log}
 
     for attempt in range(1, LOOP_CAP + 1):
@@ -870,8 +911,22 @@ def _handle_action(payload: dict) -> dict:
         stage = payload.get("stage")
         brief = payload.get("brief")
         app_url = payload.get("app_url")
+        feedback = payload.get("feedback")
         try:
-            item = run_stage(feature_id, stage, brief=brief, app_url=app_url)
+            # A human-supplied 'feedback' (rejecting a specific prior draft)
+            # always takes the single-shot path — the bounce-back loop is
+            # for the automated, no-human-involved-yet first pass, not a
+            # substitute for a human's own bounce-back on a version they've
+            # actually looked at.
+            if stage in AUTO_BOUNCEBACK_STAGES and not feedback:
+                result = run_stage_with_bounceback(feature_id, stage, brief=brief, app_url=app_url)
+                return {
+                    "ok": True,
+                    "item": result["item"],
+                    "bounceback_status": result["status"],
+                    "bounceback_attempts": result["attempts"],
+                }
+            item = run_stage(feature_id, stage, brief=brief, app_url=app_url, feedback=feedback)
             return {"ok": True, "item": item}
         except PipelineError as exc:
             return {"ok": False, "error": str(exc)}
@@ -887,6 +942,15 @@ def _handle_action(payload: dict) -> dict:
         # _resolve_repo_url.
         item = pipeline_store.put_version(feature_id, "project_config", {"repo_url": repo_url}, status="approved")
         return {"ok": True, "item": _decimal_to_native(item)}
+
+    if action == "reset_stage":
+        stage = payload.get("stage")
+        if stage not in STAGE_CONFIG:
+            return {"ok": False, "error": f"Unknown stage '{stage}'. Valid stages: {STAGE_ORDER}"}
+        # Explicit human decision to clear a stage stuck at LOOP_CAP with no
+        # approved version — not something the pipeline ever does on its own.
+        deleted = pipeline_store.delete_stage_versions(feature_id, stage)
+        return {"ok": True, "feature_id": feature_id, "stage": stage, "deleted": deleted}
 
     if action in ("approve", "reject"):
         stage = payload.get("stage")
@@ -993,9 +1057,9 @@ def _handle_action(payload: dict) -> dict:
     return {
         "ok": False,
         "error": f"Unknown action '{action}'. Expected run_stage | approve | reject | "
-        "approve_item | lock_scope | set_repo_url | start_conversation | send_message | finalize_conversation | "
-        "run_evaluator | run_criteria_with_bounceback | run_self_healing_loop | get_state | "
-        "get_loop_report | get_traceability_matrix.",
+        "approve_item | lock_scope | set_repo_url | reset_stage | start_conversation | send_message | "
+        "finalize_conversation | run_evaluator | run_criteria_with_bounceback | run_self_healing_loop | "
+        "get_state | get_loop_report | get_traceability_matrix.",
     }
 
 

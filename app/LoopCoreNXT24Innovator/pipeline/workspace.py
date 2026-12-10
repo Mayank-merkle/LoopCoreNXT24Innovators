@@ -28,6 +28,7 @@ never sits in a plaintext env var.
 import base64
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -35,9 +36,35 @@ from pathlib import Path
 from pipeline import store as pipeline_store
 
 _WORKSPACE_ROOT = Path(tempfile.gettempdir()) / "loopcore-workspaces"
+# Local bare mirrors of upstream repos, one per repo_url, kept for this
+# container's lifetime only (same /tmp caveat as _WORKSPACE_ROOT — a fresh
+# container warms its own copy). Each per-feature clone below borrows this
+# mirror's already-downloaded objects via --reference-if-able, so repeat
+# demo runs against the same repo (a new feature_id, and therefore a brand
+# new clone + feature branch, every time — see _branch_name) skip
+# re-downloading objects they already have locally instead of paying a full
+# network clone on every run. The clone still talks to origin directly for
+# refs and any objects the mirror doesn't have, so a feature branch is
+# always cut from origin's actual current HEAD, never from a stale mirror.
+_BASE_CACHE_ROOT = Path(tempfile.gettempdir()) / "loopcore-base-cache"
 _GIT_TIMEOUT = 30
 _CLONE_TIMEOUT = 60
 _SAFE_ID = re.compile(r"[^a-zA-Z0-9_-]")
+
+# Workshop-only shortcut: a working-tree copy of the demo repo shipped
+# inside the agent's own code package (app/LoopCoreNXT24Innovator/seed-repos/),
+# read-only at runtime same as the rest of app/ (see skills/fetcher.py's
+# docstring) but present without any clone at all. For any repo_url this
+# recognizes, get_workspace seeds the per-feature workspace straight from
+# this local copy instead of hitting GitHub, then `git init`s it and points
+# `origin` at the real repo_url — the branch/commit/push path after that is
+# identical to the real-clone path, so Build still pushes a real
+# `feature/<id>` branch to GitHub. Always used for a recognized repo_url
+# for now, while this environment's outbound git access to GitHub is being
+# worked out; drop this (and just call _clone) once that's no longer a
+# concern, or when a repo that isn't bundled here needs to be demoed.
+_SEED_REPOS_ROOT = Path(__file__).resolve().parent.parent / "seed-repos"
+_SEED_REPOS = {"nxt-poc": "nxt-poc"}  # substring of repo_url -> seed-repos/ subdir name
 
 
 def _run_git(repo_dir: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -87,10 +114,38 @@ def _branch_name(feature_id: str) -> str:
     return f"feature/{_SAFE_ID.sub('-', feature_id)}"
 
 
+def _warm_base_mirror(repo_url: str, git_env: dict | None) -> Path | None:
+    """Get-or-create a local --mirror clone of repo_url to reference from.
+
+    Returns None (never raises) on any failure so a broken/slow mirror
+    attempt degrades to a plain full clone instead of blocking Build/Test.
+    """
+    mirror_dir = _BASE_CACHE_ROOT / _SAFE_ID.sub("_", repo_url)
+    if (mirror_dir / "HEAD").exists():
+        return mirror_dir
+    mirror_dir.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        ["git", "clone", "--mirror", repo_url, str(mirror_dir)],
+        capture_output=True,
+        text=True,
+        timeout=_CLONE_TIMEOUT,
+        env=git_env,
+    )
+    if result.returncode != 0:
+        shutil.rmtree(mirror_dir, ignore_errors=True)
+        return None
+    return mirror_dir
+
+
 def _clone(repo_dir: Path, repo_url: str, feature_id: str) -> None:
     git_env = _auth_env()
+    mirror_dir = _warm_base_mirror(repo_url, git_env)
+    clone_args = ["clone"]
+    if mirror_dir is not None:
+        clone_args.append(f"--reference-if-able={mirror_dir}")
+    clone_args += [repo_url, str(repo_dir)]
     result = subprocess.run(
-        ["git", "clone", repo_url, str(repo_dir)],
+        ["git", *clone_args],
         capture_output=True,
         text=True,
         timeout=_CLONE_TIMEOUT,
@@ -99,8 +154,6 @@ def _clone(repo_dir: Path, repo_url: str, feature_id: str) -> None:
     if result.returncode != 0:
         # Never let a cloned-looking-but-broken dir linger — the next call
         # would see a .git dir and skip cloning again, masking the failure.
-        import shutil
-
         shutil.rmtree(repo_dir, ignore_errors=True)
         raise RuntimeError(f"Failed to clone workspace repo '{repo_url}': {result.stderr.strip()}")
     _run_git(repo_dir, "config", "user.email", "loopcore@agent.local")
@@ -120,6 +173,32 @@ def _clone(repo_dir: Path, repo_url: str, feature_id: str) -> None:
         _run_git(repo_dir, "checkout", "-B", branch, f"origin/{branch}", env=git_env)
     else:
         _run_git(repo_dir, "checkout", "-b", branch, env=git_env)
+
+
+def _seed_dir_for(repo_url: str) -> Path | None:
+    for needle, subdir in _SEED_REPOS.items():
+        if needle in repo_url:
+            seed_dir = _SEED_REPOS_ROOT / subdir
+            return seed_dir if seed_dir.exists() else None
+    return None
+
+
+def _seed_clone(repo_dir: Path, repo_url: str, feature_id: str, seed_dir: Path) -> None:
+    """Seed a workspace from the bundled local copy instead of a network clone.
+
+    Same end state as _clone (a repo at `feature_id`'s branch with `origin`
+    pointing at repo_url, ready for commit_all/_push) minus actually talking
+    to GitHub to get there.
+    """
+    shutil.copytree(seed_dir, repo_dir)
+    git_env = _auth_env()
+    _run_git(repo_dir, "init", "-q")
+    _run_git(repo_dir, "remote", "add", "origin", repo_url)
+    _run_git(repo_dir, "config", "user.email", "loopcore@agent.local")
+    _run_git(repo_dir, "config", "user.name", "LoopCore Build Agent")
+    _run_git(repo_dir, "add", "-A")
+    _run_git(repo_dir, "commit", "-q", "-m", "chore: seed workspace from bundled demo repo copy")
+    _run_git(repo_dir, "checkout", "-b", _branch_name(feature_id), env=git_env)
 
 
 def _push(repo_dir: Path, feature_id: str, *, force: bool = False) -> None:
@@ -162,7 +241,11 @@ def get_workspace(feature_id: str) -> Path:
 
     repo_url = _resolve_repo_url(feature_id)
     if repo_url:
-        _clone(repo_dir, repo_url, feature_id)
+        seed_dir = _seed_dir_for(repo_url)
+        if seed_dir is not None:
+            _seed_clone(repo_dir, repo_url, feature_id, seed_dir)
+        else:
+            _clone(repo_dir, repo_url, feature_id)
         return repo_dir
 
     # No repo configured — fall back to the old empty-scratch-repo behavior
@@ -184,7 +267,15 @@ def commit_all(feature_id: str, message: str) -> str | None:
     left nothing changed (e.g. it only read files, or failed silently).
     """
     repo_dir = get_workspace(feature_id)
-    _run_git(repo_dir, "add", "-A")
+    # Exclude .github/workflows deterministically — the shared PAT (see
+    # _auth_env) has no 'workflow' OAuth scope, so GitHub hard-rejects any
+    # push that touches a file there. Build has no business authoring CI
+    # workflows from a feature brief anyway; this is a backstop against
+    # that scope creep (hit live: Build added deploy.yml unprompted and
+    # the push failed, with no build version ever stored since the
+    # failure happens inside this function, after the agent already
+    # returned) rather than something to rely on the prompt to avoid.
+    _run_git(repo_dir, "add", "-A", "--", ".", ":(exclude).github/workflows")
     status = _run_git(repo_dir, "status", "--porcelain")
     if not status.stdout.strip():
         return None

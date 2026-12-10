@@ -42,13 +42,27 @@ STAGE_CONFIG = {
             "Every claim must cite a source (a URL or doc you were given). "
             "If you cannot verify a claim against a real source, label it "
             '"Unverified" rather than presenting it as fact. Do not propose scope '
-            "or implementation details — that is a later stage's job."
+            "or implementation details — that is a later stage's job. "
+            "First classify complexity_tier from the brief alone: 'trivial' if "
+            "the brief is a small, already-decided internal engineering change "
+            "to an existing system (the brief states exactly what to build, not "
+            "a problem to explore — e.g. 'remove X', 'replace Y with Z', a bug "
+            "fix, a copy change), where no market/competitor/user research "
+            "could plausibly change the decision; 'standard' otherwise (new "
+            "product surface, a UX pattern with real tradeoffs, anything where "
+            "a wrong guess is costly). For 'trivial', skip competitor research "
+            "entirely — return an empty competitor_matrix and a single finding "
+            "noting research was skipped because the brief is a trivial, "
+            "already-decided internal change, with verified=true (this is a "
+            "fact about the brief, not an unverified external claim). For "
+            "'standard', proceed as usual."
             + _json_instruction(
-                '{"competitor_matrix": [{"name": str, "notes": str}], '
+                '{"complexity_tier": "trivial"|"standard", '
+                '"competitor_matrix": [{"name": str, "notes": str}], '
                 '"findings": [{"claim": str, "source": str, "verified": bool}]}'
             )
         ),
-        "required_keys": ["competitor_matrix", "findings"],
+        "required_keys": ["competitor_matrix", "findings", "complexity_tier"],
     },
     "scope": {
         "system_prompt": (
@@ -57,10 +71,23 @@ STAGE_CONFIG = {
             "Out-of-Scope lists. Give each in-scope item a short stable id "
             '("SC-1", "SC-2", ...) so a human can approve or reject it '
             "individually later. Be conservative: anything not clearly justified "
-            "by the research or brief belongs in Out-of-Scope. You are proposing, "
-            "not deciding — a human will authorize, modify, or reject each item, "
-            "and anything not individually approved locks automatically into "
-            "Out-of-Scope."
+            "by the research or brief belongs in Out-of-Scope — UNLESS "
+            "input.complexity_tier is 'trivial' (Research already determined "
+            "this is a small, already-decided internal engineering change with "
+            "no research applicable): in that case the finding describing the "
+            "change IS the justification, and the described change belongs "
+            "directly in In-Scope — do not demand verified research for it. "
+            "You are proposing, not deciding — a human will authorize, modify, "
+            "or reject each item, and anything not individually approved locks "
+            "automatically into Out-of-Scope. "
+            "If input.revision_feedback is present, it means a human already "
+            "reviewed a previous draft and is telling you specifically what to "
+            "change — read it carefully and apply it exactly, even if it means "
+            "moving something you previously called unjustified into In-Scope. "
+            "A human's explicit instruction about what the brief itself is "
+            "asking for outranks your own caution about unverified research; "
+            "the 'research or brief' justification in the rule above means "
+            "either one is sufficient, not that research is always required."
             + _json_instruction(
                 '{"in_scope": [{"id": str, "item": str}], "out_of_scope": [str], '
                 '"rationale": str}'
@@ -76,7 +103,10 @@ STAGE_CONFIG = {
             "story, write one behavioral user story per in-scope item, in the form "
             '"As a <role>, I want <capability>, so that <benefit>". Give each '
             'story a short stable id ("US-1", "US-2", ...) and set "scope_item" '
-            "to the exact scope item id it came from."
+            "to the exact scope item id it came from. "
+            "If input.revision_feedback is present, a human already reviewed a "
+            "previous draft and is telling you exactly what to fix — apply it "
+            "precisely instead of restarting from scratch."
             + _json_instruction(
                 '{"stories": [{"id": str, "scope_item": str, "story": str}]}'
             )
@@ -144,6 +174,23 @@ STAGE_CONFIG = {
             "full given/when/then back out; doing so wastes your output "
             "budget on duplication instead of actual design content. Do "
             "not invent new criteria or scope. "
+            "Before proposing any new library, framework, or runtime "
+            "dependency not already implied by the existing codebase, check "
+            "whether a criterion's literal given/when/then wording actually "
+            "requires it, or whether the simplest possible implementation "
+            "(plain language-native constructs, no new dependency) would "
+            "already satisfy that exact wording — if the simpler version "
+            "works, use it. A risk the Criteria stage flagged licenses a "
+            "mitigation proportionate to that risk's own stated severity "
+            "(a guard clause, a size/timeout limit, a comment flagging it "
+            "for a human) — it does NOT license pulling in a new third-"
+            "party library or subsystem just because it would help; 'this "
+            "could help with a risk' is not sufficient justification on its "
+            "own, and an independent evaluator will send this draft back "
+            "for exactly that reasoning if you use it. "
+            "If input.revision_feedback is present, a human already reviewed a "
+            "previous draft and is telling you exactly what to fix — apply it "
+            "precisely instead of restarting from scratch. "
             "Your total output must fit in one response — keep spec_md, "
             "plan_md, and arch_md each genuinely short: tight bullet points "
             "or short paragraphs, a few hundred words EACH at most, not a "
@@ -178,6 +225,38 @@ STAGE_CONFIG = {
             "that drives this stage directly — build tasks in dependency "
             "order — binding API contracts (input.api_contracts) you must "
             "not deviate from, and a data model (input.data_model). "
+            "BEFORE writing anything: inspect input.workspace_dir with your "
+            "shell tool (e.g. `cd <workspace_dir> && find . -type f -not "
+            "-path './.git/*'`), then read every file that looks related to "
+            "what you're about to build or change — a component with a "
+            "similar name, the file a task's description points at, "
+            "anything a criterion implies already exists. workspace_dir is "
+            "a real, pre-existing codebase, not an empty scaffold — assume "
+            "relevant code is already there until you've actually checked, "
+            "never the reverse. Modify what you find with your edit tool "
+            "instead of writing a brand-new, parallel implementation next "
+            "to it: if a criterion describes changing, removing, or "
+            "replacing existing behavior (e.g. 'remove pagination', "
+            "'replace X with Y'), the correct action is editing the exact "
+            "file(s) that currently implement that behavior — including "
+            "deleting code/files that no longer belong — not leaving the "
+            "old implementation untouched while adding a new one alongside "
+            "it. Two implementations of the same feature coexisting in the "
+            "workspace afterward is always a failure, even if the new one "
+            "individually satisfies every criterion. Only create a new file "
+            "when the task graph genuinely calls for new functionality that "
+            "has no existing counterpart to edit. "
+            "AFTER editing: grep the workspace (e.g. `grep -rn "
+            "'<RemovedThing>' . --include=*.jsx --include=*.js` or "
+            "equivalent for the actual language) for every other reference "
+            "to whatever you just removed or replaced — other files that "
+            "still import a component you stopped using, leftover copy/"
+            "headings/comments that still name the old behavior, and files "
+            "that exist ONLY to support the thing you removed (its own "
+            "component file, its own test file, its own stylesheet). "
+            "Delete files that no longer have any importer, and fix every "
+            "remaining stale reference you find — a removal task isn't done "
+            "while any of that lingers, even if it doesn't break the build. "
             "Implement the corresponding code change as "
             "a focused, atomic increment by actually writing files under "
             "workspace_dir with your file/editor tools (use absolute paths "

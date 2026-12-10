@@ -239,6 +239,27 @@ export class AgentCoreStack extends Stack {
           })
         );
       }
+      // Self-invoke grant: for the two multi-attempt loop actions
+      // (run_self_healing_loop, run_criteria_with_bounceback), index.py
+      // dispatches the real work to a second, async ("Event") invocation of
+      // this same function instead of blocking the browser's request for
+      // however long the loop takes — see index.py's _LONG_RUNNING_ACTIONS
+      // comment. That requires the function's own role to be allowed to
+      // invoke itself.
+      // Neither grantInvoke(invokeProxyFn) nor an identity-based policy via
+      // addToRolePolicy work here: both end up adding a statement to this
+      // function's own ServiceRoleDefaultPolicy that references the
+      // function's own ARN. CDK makes the Function depend on that Policy,
+      // so a self-referencing statement there is a real CloudFormation
+      // circular dependency (confirmed live — "Circular dependency between
+      // resources" on deploy). addPermission instead creates a standalone
+      // Lambda::Permission resource (not folded into the role's policy),
+      // which the Function does not need to wait on.
+      invokeProxyFn.addPermission('AllowSelfInvoke', {
+        principal: new iam.ArnPrincipal(invokeProxyFn.role!.roleArn),
+        action: 'lambda:InvokeFunction',
+      });
+
       const invokeProxyUrl = invokeProxyFn.addFunctionUrl({
         authType: lambda.FunctionUrlAuthType.NONE,
         cors: {

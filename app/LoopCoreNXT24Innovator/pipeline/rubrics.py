@@ -46,6 +46,22 @@ RUBRICS = {
          "note": "Task graph drives Build; essential.", "blocking": True},
         {"id": "DES-R1.5", "dimension": "Traceability and Build-Readiness", "criterion": "Open decisions",
          "note": "Listed with options and owners.", "blocking": False},
+        {"id": "DES-R1.6", "dimension": "Traceability and Build-Readiness", "criterion": "Scope proportionality",
+         "note": "The task graph, architecture, and technology choices must be proportionate to what the "
+         "criteria actually ask for. For every new library, framework, or runtime dependency the design "
+         "introduces that is not already implied by the existing codebase, ask literally: does a criterion's "
+         "own given/when/then wording require this specific technology, or would the simplest possible "
+         "implementation (plain language-native constructs, no new dependency) already satisfy that exact "
+         "wording? If the simpler version would satisfy the criterion, the fancier one is scope creep — full "
+         "stop — even when a risk the Criteria stage listed could plausibly benefit from it. A listed risk "
+         "licenses a mitigation that's proportionate to the risk's own stated severity (e.g. a code comment, "
+         "a simple guard clause, a monitoring note for a human to act on later), not a new third-party "
+         "library or subsystem — 'this could help with a risk' is not sufficient justification by itself, "
+         "and is exactly the rationalization that lets scope creep through dressed up as rigor. Score 1 if "
+         "the design introduces any dependency or pattern a criterion's literal wording didn't require, "
+         "regardless of whether it's well-designed, internally consistent, or arguably useful. Sends draft "
+         "back.",
+         "blocking": True, "sends_draft_back": True},
         {"id": "DES-R2.1", "dimension": "Frontend and Visual Design", "criterion": "Design system adherence",
          "note": "Adopt one existing design system.", "blocking": False},
         {"id": "DES-R2.2", "dimension": "Frontend and Visual Design", "criterion": "New component proposals",

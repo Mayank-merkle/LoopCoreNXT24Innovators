@@ -16,31 +16,24 @@
 // (anything attached to `root`'s own descendants is released automatically
 // once React unmounts/replaces that node).
 import { SHELL_HTML } from "./shell";
-
 // Real pipeline wiring: Scope/Stories/Criteria have real per-item approve in
 // the backend (main.py's ITEM_SCHEMA) and get loaded + decided for real
 // below. Every other stage/action stays mocked — see
 // web-vs-backend-mapping.html for the full stage-by-stage breakdown. Calls
 // go through the invoke-proxy Lambda (agentcore/lambda/invoke-proxy),
 // the one thing with IAM creds to call invoke_agent_runtime directly.
-const AGENT_API_URL = process.env.NEXT_PUBLIC_AGENT_API_URL || "";
-const FEATURE_ID = process.env.NEXT_PUBLIC_FEATURE_ID || "pagination-demo";
+// callAgent/AGENT_API_URL/FEATURE_ID live in ./agent (also exports
+// runLongAction, the polling helper for run_self_healing_loop /
+// run_criteria_with_bounceback — not used by this mock-ported UI yet, but
+// shared so future real wiring of Build/Test doesn't duplicate this).
+import { AGENT_API_URL, FEATURE_ID, callAgent } from "./agent";
+
 // RelayCode step id -> {backend stage name, artifact list key, item id field}
 const REAL_ITEM_STAGES = {
   scope: { stage: "scope", listKey: "in_scope", idField: "id" },
   stories: { stage: "stories", listKey: "stories", idField: "id" },
   ac: { stage: "criteria", listKey: "criteria", idField: "id" },
 };
-
-async function callAgent(payload) {
-  if (!AGENT_API_URL) throw new Error("NEXT_PUBLIC_AGENT_API_URL is not configured");
-  const res = await fetch(AGENT_API_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ feature_id: FEATURE_ID, ...payload }),
-  });
-  return res.json();
-}
 
 export function mountRelayCode(root: HTMLElement): () => void {
 root.innerHTML = SHELL_HTML;
