@@ -10,13 +10,19 @@ Committing is done here (deterministic code), not left to the LLM, so every
 Build attempt is guaranteed to produce an inspectable commit regardless of
 what the model remembers to do.
 
-If LOOPCORE_REPO_URL is set, the workspace is a real clone of that repo (what
-Build/Test/Review/Deploy actually work on) instead of a brand-new empty repo
-— POC-interim: auth is a classic PAT read straight from GITHUB_TOKEN/
-GITHUB_USERNAME env vars (agentcore/.env.local, gitignored). Before any real
-multi-tenant use, replace this with an AgentCore Identity Token Vault
-credential, the same way skills/fetcher.py's _resolve_credential_arn already
-does for skill repos, so the raw token never sits in a plaintext env var.
+A feature's workspace clones from, in order: (1) a per-feature repo set via
+the 'set_repo_url' action (stored as the 'project_config' pseudo-stage —
+this is what RelayCode's Project Settings "GitHub repository" field writes
+to), (2) the single global LOOPCORE_REPO_URL env var (the original POC
+default, one repo for every feature), or (3) a brand-new empty scratch repo
+if neither is set. POC-interim: auth is a classic PAT read straight from
+GITHUB_TOKEN/GITHUB_USERNAME env vars (agentcore/.env.local, gitignored) —
+this means a user-supplied private repo the shared PAT can't access will
+fail to clone; only public repos or repos the shared PAT already has access
+to work today. Before any real multi-tenant use, replace this with an
+AgentCore Identity Token Vault credential, the same way skills/fetcher.py's
+_resolve_credential_arn already does for skill repos, so the raw token
+never sits in a plaintext env var.
 """
 
 import base64
@@ -25,6 +31,8 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+
+from pipeline import store as pipeline_store
 
 _WORKSPACE_ROOT = Path(tempfile.gettempdir()) / "loopcore-workspaces"
 _GIT_TIMEOUT = 30
@@ -41,6 +49,16 @@ def _run_git(repo_dir: Path, *args: str, env: dict | None = None) -> subprocess.
         timeout=_GIT_TIMEOUT,
         env=env,
     )
+
+
+def _resolve_repo_url(feature_id: str) -> str | None:
+    """Per-feature repo (set via 'set_repo_url') wins over the global env var."""
+    config = pipeline_store.latest_version(feature_id, "project_config")
+    if config:
+        repo_url = config.get("artifact", {}).get("repo_url")
+        if repo_url:
+            return repo_url
+    return os.environ.get("LOOPCORE_REPO_URL")
 
 
 def _auth_env() -> dict | None:
@@ -107,10 +125,11 @@ def _clone(repo_dir: Path, repo_url: str, feature_id: str) -> None:
 def _push(repo_dir: Path, feature_id: str, *, force: bool = False) -> None:
     """Push the feature branch so the remote always reflects the latest commit.
 
-    No-ops silently if no remote is configured (LOOPCORE_REPO_URL unset) —
-    that's the local-scratch fallback where there's nothing to push to.
+    No-ops silently if no remote is configured for this feature (neither a
+    per-feature repo_url nor the global LOOPCORE_REPO_URL) — that's the
+    local-scratch fallback where there's nothing to push to.
     """
-    if "LOOPCORE_REPO_URL" not in os.environ:
+    if not _resolve_repo_url(feature_id):
         return
     git_env = _auth_env()
     branch = _branch_name(feature_id)
@@ -141,7 +160,7 @@ def get_workspace(feature_id: str) -> Path:
     if (repo_dir / ".git").exists():
         return repo_dir
 
-    repo_url = os.environ.get("LOOPCORE_REPO_URL")
+    repo_url = _resolve_repo_url(feature_id)
     if repo_url:
         _clone(repo_dir, repo_url, feature_id)
         return repo_dir

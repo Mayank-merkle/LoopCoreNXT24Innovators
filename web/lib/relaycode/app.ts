@@ -17,15 +17,49 @@
 // once React unmounts/replaces that node).
 import { SHELL_HTML } from "./shell";
 
+// Real pipeline wiring: Scope/Stories/Criteria have real per-item approve in
+// the backend (main.py's ITEM_SCHEMA) and get loaded + decided for real
+// below. Every other stage/action stays mocked — see
+// web-vs-backend-mapping.html for the full stage-by-stage breakdown. Calls
+// go through the invoke-proxy Lambda (agentcore/lambda/invoke-proxy),
+// the one thing with IAM creds to call invoke_agent_runtime directly.
+const AGENT_API_URL = process.env.NEXT_PUBLIC_AGENT_API_URL || "";
+const FEATURE_ID = process.env.NEXT_PUBLIC_FEATURE_ID || "pagination-demo";
+// RelayCode step id -> {backend stage name, artifact list key, item id field}
+const REAL_ITEM_STAGES = {
+  scope: { stage: "scope", listKey: "in_scope", idField: "id" },
+  stories: { stage: "stories", listKey: "stories", idField: "id" },
+  ac: { stage: "criteria", listKey: "criteria", idField: "id" },
+};
+
+async function callAgent(payload) {
+  if (!AGENT_API_URL) throw new Error("NEXT_PUBLIC_AGENT_API_URL is not configured");
+  const res = await fetch(AGENT_API_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ feature_id: FEATURE_ID, ...payload }),
+  });
+  return res.json();
+}
+
 export function mountRelayCode(root: HTMLElement): () => void {
 root.innerHTML = SHELL_HTML;
+// Real version number for each real-backed stage, filled in by hydrateReal()
+// once loaded — approve_item needs the exact version its item came from.
+const realVersion = {};
 const CHK='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>';
 const XX='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
 const DOC='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3"/></svg>';
 const HIC='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>';
 const GEAR='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="2.6"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>';
 const api={ // swap each stub for a fetch() to the backend; shapes are the contract (see pipeline-spec.json)
- async decide(step,itemId,decision,note){return{ok:true}},      // POST /steps/:step/items/:id/decision
+ async decide(step,itemId,decision,note){
+   const real=REAL_ITEM_STAGES[step];
+   if(!real||!(real.stage in realVersion))return{ok:true}; // not a real-backed item (mock, or real stage not loaded) — UI-only
+   try{
+     return await callAgent({action:'approve_item',stage:real.stage,version:realVersion[real.stage],item_id:itemId,decision:decision==='approved'?'approve':'reject',approved_by:'relaycode-ui'});
+   }catch(e){return{ok:false,error:String(e&&e.message||e)}}
+ },      // POST /steps/:step/items/:id/decision
  async refine(step,itemId,note,text){return{text:text+'\n\nRevised after your feedback: '+note.replace(/[.\s]+$/,'')+'.\nI adjusted the wording to reflect this and re-checked the section against the guardrails and the other approved sections.'}}, // POST /steps/:step/items/:id/refine -> LLM text
  async chat(scope,message){return null},                         // POST /chat/:scope (brd | settings) -> next clarifying question
  async runReview(laneId){return null},                           // POST /review/lanes/:id/run
@@ -332,7 +366,15 @@ if(d.edit){S.edit=d.edit;S.ed=null;render();const x=$('#ed');if(x)x.focus();retu
 if('canceled' in d){S.edit=null;render();return}
 if(d.saveed){const x=$('#ed').value.trim();if(!x)return;const f=findItem(d.saveed),it=f.it;it.b=x;it.v++;it.edited=true;logE('Edited: '+it.t);it.why.push('now|You edited this section');S.edit=null;toast('Your edits are saved as v'+it.v,true);render();return}
 if('skipw' in d){S.ran[st.id]=1;render();return}
-if(d.go!==undefined){S.cur=+d.go;S.set=false}else if('set' in d){S.set=true}else if(d.chat){await sendChat(d.chat);return}else if('skipq' in d){S.clear=true;logE('Skipped the remaining questions');S.chat.push({r:'a',t:'Understood. I will draft the requirements with what I have and flag the open points.'})}else if('savep' in d){toast('Project details saved',true);return}else if(d.rmart){S.proj.artifacts.splice(+d.rmart,1)}
+if(d.go!==undefined){S.cur=+d.go;S.set=false}else if('set' in d){S.set=true}else if(d.chat){await sendChat(d.chat);return}else if('skipq' in d){S.clear=true;logE('Skipped the remaining questions');S.chat.push({r:'a',t:'Understood. I will draft the requirements with what I have and flag the open points.'})}else if('savep' in d){
+  if(/^https?:\/\/.+/.test(S.proj.repo||'')){
+    try{
+      const r=await callAgent({action:'set_repo_url',repo_url:S.proj.repo});
+      toast(r&&r.ok?'Project details saved. Build will clone '+S.proj.repo+' for this feature.':'Saved locally, but the agent could not be told about the repo: '+(r&&r.error||'unknown error'),r&&r.ok);
+    }catch(e){toast('Saved locally, but could not reach the agent: '+(e&&e.message||e))}
+  }else toast('Project details saved',true);
+  return
+}else if(d.rmart){S.proj.artifacts.splice(+d.rmart,1)}
 else if(d.dec){const[k,id,v]=d.dec.split('|');const it=S.items[k].find(i=>i.id===id);it.s=v;if(v==='approved')logE('Approved: '+it.t);if(v==='rejected')toast('Rejected "'+it.t+'". It will be left out of the rest of the journey.');if(v==='rejected')regen(k,it);await api.decide(k,id,v)}
 else if(d.all){const k=d.all;let a=0,h=0;for(const it of S.items[k])if(it.s==='pending'){if(it.q){h++;continue}it.s='approved';a++;await api.decide(k,it.id,'approved')}toast(h?'Approved '+a+'. '+h+' section(s) have open questions for you.':'Approved '+a+' section(s)',true)}
 else if(d.ref){S.edit=null;S.ed=d.ref;render();const f=$('#fb');if(f)f.focus();return}
@@ -353,7 +395,40 @@ root.addEventListener('keydown',onKeydown);
 root.addEventListener('click',onClick);
 const ovEl=$('#ov');if(ovEl)ovEl.addEventListener('click',onOvClick);
 
-init();render();try{const b=localStorage.getItem('rc-brand');if(b==='blue')setBrand('blue')}catch(_){}
+// Loads the real pipeline state for Scope/Stories/Criteria (the stages with
+// a real per-item schema, see REAL_ITEM_STAGES) and overwrites the SEED mock
+// items for those stages in place. Runs after the first mock-data paint so
+// a slow/missing API never blocks the UI from loading; fails silently (the
+// mock stays as-is) if NEXT_PUBLIC_AGENT_API_URL isn't configured or the
+// feature has no real data yet for a stage.
+async function hydrateReal(){
+  if(!AGENT_API_URL)return;
+  let result;
+  try{result=await callAgent({action:'get_state'})}catch(e){return}
+  if(!result||!result.ok||!Array.isArray(result.items))return;
+  const byStage={};
+  for(const rec of result.items){
+    const s=rec.stage,v=+rec.version;
+    if(!byStage[s]||v>byStage[s].version)byStage[s]=rec;
+  }
+  const statusMap={approved:'approved',rejected:'rejected'};
+  for(const step in REAL_ITEM_STAGES){
+    const real=REAL_ITEM_STAGES[step],rec=byStage[real.stage];
+    if(!rec||!rec.artifact||!Array.isArray(rec.artifact[real.listKey]))continue;
+    const entries=rec.artifact[real.listKey];
+    const items=entries.map((e,i)=>{
+      const id=e[real.idField];
+      const body=step==='scope'?e.item:step==='stories'?e.story:`Given ${e.given}\nWhen ${e.when}\nThen ${e.then}`;
+      const g=step==='stories'?id:step==='ac'?e.story_id:undefined;
+      return{id,t:id,b:body||'',s:statusMap[e.item_status]||'pending',v:1,c:85,
+        why:[clock()+'|Loaded from the real pipeline (feature '+FEATURE_ID+', '+real.stage+' v'+rec.version+')'],
+        src:['Live pipeline data'],q:'',chat:[],rj:1,g};
+    });
+    if(items.length){S.items[step]=items;realVersion[real.stage]=+rec.version}
+  }
+  render();
+}
+init();render();hydrateReal();try{const b=localStorage.getItem('rc-brand');if(b==='blue')setBrand('blue')}catch(_){}
 
 return function cleanup(){
 root.removeEventListener('input',onInput);

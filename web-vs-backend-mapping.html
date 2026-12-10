@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>RelayCode UI vs. Real Pipeline — Integration Status</title>
+<style>
+  :root {
+    --ok-bg: #e6f4ea; --ok-fg: #1e7e34;
+    --partial-bg: #fff4e0; --partial-fg: #a86500;
+    --no-bg: #fdecea; --no-fg: #c0392b;
+    --border: #e1e4e8; --muted: #6a737d;
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 980px; margin: 40px auto; padding: 0 20px; color: #24292e; line-height: 1.5; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  p.sub { color: var(--muted); margin-top: 0; margin-bottom: 28px; }
+  h2 { font-size: 16px; margin-top: 40px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+  td.detail { color: #444; }
+  .status { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .status.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .status.partial { background: var(--partial-bg); color: var(--partial-fg); }
+  .status.no { background: var(--no-bg); color: var(--no-fg); }
+  code { background: #f6f8fa; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .legend { display: flex; gap: 18px; margin-top: 10px; font-size: 13px; }
+  .legend span { display: flex; align-items: center; gap: 6px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); padding-top: 14px; }
+</style>
+</head>
+<body>
+
+<h1>RelayCode UI vs. Real Pipeline — Integration Status</h1>
+<p class="sub">What's wired to the real AgentCore pipeline today, what's partially real, and what's still UI-only mock. Snapshot as of this integration pass — update as stages get wired.</p>
+
+<div class="legend">
+  <span><span class="status ok">Real</span> matches the real backend 1:1</span>
+  <span><span class="status partial">Partial</span> stage/action exists, but granularity or fields differ</span>
+  <span><span class="status no">Mock only</span> no backend behind it</span>
+</div>
+
+<h2>Stages</h2>
+<table>
+  <tr><th>RelayCode stage</th><th>Backend stage</th><th>Status</th><th>Detail</th></tr>
+  <tr><td><code>req</code></td><td><code>research</code></td><td><span class="status no">Mock only</span></td><td class="detail">RelayCode's 4 fixed items are hardcoded Acme-portal text. Real <code>research</code> produces <code>competitor_matrix[]</code> / <code>findings[]</code> — different shape, no per-item schema.</td></tr>
+  <tr><td><code>scope</code></td><td><code>scope</code></td><td><span class="status ok">Real</span></td><td class="detail"><code>approve_item</code> + <code>lock_scope</code> work exactly like RelayCode's per-item decide().</td></tr>
+  <tr><td><code>stories</code></td><td><code>stories</code></td><td><span class="status ok">Real</span></td><td class="detail"><code>ITEM_SCHEMA["stories"]</code> exists.</td></tr>
+  <tr><td><code>ac</code></td><td><code>criteria</code></td><td><span class="status ok">Real</span></td><td class="detail"><code>ITEM_SCHEMA["criteria"]</code> exists.</td></tr>
+  <tr><td><code>scope2</code></td><td><em>(none)</em></td><td><span class="status no">Mock only</span></td><td class="detail">No backend concept of a "revised scope" stage at all.</td></tr>
+  <tr><td><code>design</code></td><td><code>design</code></td><td><span class="status partial">Partial</span></td><td class="detail">Stage is real; whole-artifact approve/reject only — no per-item schema, so the 3 separate design "items" can't each be approved independently today.</td></tr>
+  <tr><td><code>build</code></td><td><code>build</code></td><td><span class="status partial">Partial</span></td><td class="detail">Same gap — one build attempt covers everything. RelayCode's per-story branch + per-story test items have no backend equivalent.</td></tr>
+  <tr><td><code>review</code></td><td><code>review</code></td><td><span class="status no">Mock only</span></td><td class="detail">Real review is one LLM call → one artifact. RelayCode's lanes, 3-strikes auto-retry loops and merge-conflict UI are entirely invented.</td></tr>
+  <tr><td><code>release</code></td><td><code>deploy</code> / <code>operate</code></td><td><span class="status partial">Partial</span></td><td class="detail">RelayCode's named pipeline steps (Build, Unit tests, Security scan, Deploy to staging, Smoke tests) don't correspond to anything individually triggerable.</td></tr>
+  <tr><td><em>(none)</em></td><td><code>test</code></td><td><span class="status no">Mock only</span></td><td class="detail">Backend has a real standalone Test stage; RelayCode has no screen for it — folded conceptually into <code>review</code>'s fictional lanes.</td></tr>
+</table>
+
+<h2>Actions</h2>
+<table>
+  <tr><th>RelayCode stub</th><th>Real backend action</th><th>Status</th><th>Detail</th></tr>
+  <tr><td><code>decide(step,itemId,decision,note)</code></td><td><code>approve_item</code> (scope/stories/criteria) or <code>approve</code>/<code>reject</code> (whole stage, any)</td><td><span class="status partial">Partial</span></td><td class="detail">Works per-item for 3 stages, whole-stage for the rest. The <code>note</code> on rejection isn't threaded anywhere automatically — feedback only reaches regeneration if passed manually to the next <code>run_stage</code> call.</td></tr>
+  <tr><td><code>refine(step,itemId,note,text)</code></td><td><em>(none)</em></td><td><span class="status no">Mock only</span></td><td class="detail">Closest real option is re-running <code>run_stage</code> with <code>feedback</code> to regenerate the <em>whole</em> artifact — no "rewrite just this one item" action exists.</td></tr>
+  <tr><td><code>chat(scope,message)</code></td><td><code>start_conversation</code> / <code>send_message</code> / <code>finalize_conversation</code></td><td><span class="status partial">Partial</span></td><td class="detail">Real, but only for scope/stories/criteria/design, and it's a per-<strong>stage</strong> conversation, not per-item. Not available for research intake at all.</td></tr>
+  <tr><td><code>runReview(laneId)</code></td><td><code>run_evaluator('review')</code> at best</td><td><span class="status no">Mock only</span></td><td class="detail">No lane concept exists in the backend.</td></tr>
+  <tr><td><code>triage(laneId,choice)</code></td><td><em>(none)</em></td><td><span class="status no">Mock only</span></td><td class="detail">No backend concept at all.</td></tr>
+  <tr><td><code>deploy(stage)</code></td><td><code>run_stage('deploy')</code></td><td><span class="status partial">Partial</span></td><td class="detail">Real only at the whole-stage level — no per-named-pipeline-step granularity.</td></tr>
+</table>
+
+<h2>What's wired for real right now</h2>
+<table>
+  <tr><th>Capability</th><th>Backend action</th></tr>
+  <tr><td>Per-item approve/reject for Scope, Stories, Criteria</td><td><code>approve_item</code>, <code>lock_scope</code></td></tr>
+  <tr><td>Whole-artifact generate + approve/reject for any stage</td><td><code>run_stage</code>, <code>approve</code> / <code>reject</code></td></tr>
+  <tr><td>Per-stage discussion before finalizing, for Scope/Stories/Criteria/Design</td><td><code>start_conversation</code>, <code>send_message</code>, <code>finalize_conversation</code></td></tr>
+  <tr><td>Reading full pipeline state / loop report / traceability matrix</td><td><code>get_state</code>, <code>get_loop_report</code>, <code>get_traceability_matrix</code></td></tr>
+</table>
+
+<footer>
+  Browser → agent connection: a browser can't hold the IAM credentials <code>invoke_agent_runtime</code> needs (it's a SigV4-signed call), so a small Lambda ("invoke-proxy") sits in between — its execution role is the only thing granted <code>bedrock-agentcore:InvokeAgentRuntime</code>, exposed to the frontend via a public Function URL (no API Gateway needed).
+</footer>
+
+</body>
+</html>

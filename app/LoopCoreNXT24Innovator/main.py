@@ -876,6 +876,18 @@ def _handle_action(payload: dict) -> dict:
         except PipelineError as exc:
             return {"ok": False, "error": str(exc)}
 
+    if action == "set_repo_url":
+        repo_url = payload.get("repo_url")
+        if not repo_url:
+            return {"ok": False, "error": "repo_url is required"}
+        # Deterministic config, not a generated artifact — written straight
+        # through as approved so pipeline_workspace.get_workspace can read it
+        # back for this feature_id instead of the single global
+        # LOOPCORE_REPO_URL env var. See pipeline/workspace.py's
+        # _resolve_repo_url.
+        item = pipeline_store.put_version(feature_id, "project_config", {"repo_url": repo_url}, status="approved")
+        return {"ok": True, "item": _decimal_to_native(item)}
+
     if action in ("approve", "reject"):
         stage = payload.get("stage")
         version = payload.get("version")
@@ -981,7 +993,7 @@ def _handle_action(payload: dict) -> dict:
     return {
         "ok": False,
         "error": f"Unknown action '{action}'. Expected run_stage | approve | reject | "
-        "approve_item | lock_scope | start_conversation | send_message | finalize_conversation | "
+        "approve_item | lock_scope | set_repo_url | start_conversation | send_message | finalize_conversation | "
         "run_evaluator | run_criteria_with_bounceback | run_self_healing_loop | get_state | "
         "get_loop_report | get_traceability_matrix.",
     }

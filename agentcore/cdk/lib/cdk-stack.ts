@@ -228,6 +228,16 @@ export class AgentCoreStack extends Stack {
       });
       for (const env of environments) {
         env.runtime.grantInvoke(invokeProxyFn);
+        // grantInvoke only grants on the base runtime ARN, but the actual
+        // InvokeAgentRuntime call checks against the runtime-endpoint
+        // sub-resource — confirmed live via a real AccessDeniedException
+        // naming exactly this ARN shape. Add it explicitly.
+        invokeProxyFn.addToRolePolicy(
+          new iam.PolicyStatement({
+            actions: ['bedrock-agentcore:InvokeAgentRuntime', 'bedrock-agentcore:InvokeAgentRuntimeForUser'],
+            resources: [`${env.runtime.runtimeArn}/runtime-endpoint/*`],
+          })
+        );
       }
       const invokeProxyUrl = invokeProxyFn.addFunctionUrl({
         authType: lambda.FunctionUrlAuthType.NONE,
