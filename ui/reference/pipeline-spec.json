@@ -1,0 +1,67 @@
+{
+  "$comment": "Behaviour the prototype implements, for wiring in the real agents. UI port lives at web/lib/relaycode/app.ts (search for `const api=` and `const STEPS=`).",
+  "product": "RelayCode",
+  "agents": [
+    {"id": 1, "name": "Requirements", "stages": ["brd", "req", "scope", "stories", "ac", "scope2"]},
+    {"id": 2, "name": "Design", "stages": ["design"]},
+    {"id": 3, "name": "Build", "stages": ["build"]},
+    {"id": 4, "name": "Review", "stages": ["review"]},
+    {"id": 5, "name": "CI/CD", "stages": ["release"]}
+  ],
+  "stages": [
+    {"id": "brd", "name": "BRD intake and clarification", "file": "brd-clarifications.md", "mode": "chat"},
+    {"id": "req", "name": "Business requirements", "file": "business-requirements.md", "mode": "sections"},
+    {"id": "scope", "name": "Scope document", "file": "scope.md", "mode": "sections"},
+    {"id": "stories", "name": "User stories", "file": "user-stories.md", "mode": "sections", "canReject": true},
+    {"id": "ac", "name": "Acceptance criteria", "file": "acceptance-criteria.md", "mode": "sections", "canReject": true, "groupedBy": "story"},
+    {"id": "scope2", "name": "Scope review", "file": "scope-review.md", "mode": "sections", "note": "second pass over scope after stories and criteria are approved"},
+    {"id": "design", "name": "Wireframes, architecture, NFRs", "file": "design.md", "mode": "sections"},
+    {"id": "build", "name": "Feature branches and unit tests", "file": "build-report.md", "mode": "sections", "canReject": true},
+    {"id": "review", "name": "Review loops and system tests", "file": "review-report.md", "mode": "lanes"},
+    {"id": "release", "name": "Demo and deploy", "file": "release-notes.md", "mode": "pipeline"}
+  ],
+  "section": {
+    "fields": ["id", "title", "body", "status", "version", "confidence", "reasoning", "sources", "openQuestion", "editedByUser", "chat"],
+    "status": ["pending", "refining", "approved", "rejected"],
+    "reasoning": "array of 'mm:ss|text' steps showing how the agent got there",
+    "userActions": ["approve", "edit", "refine", "reject", "askAgent", "approveSelected", "approveAllWithoutOpenQuestions"],
+    "rules": [
+      "A stage can continue only when every section is approved (or rejected where allowed).",
+      "Rejecting every story makes Agent 1 draft a new set. Rejecting every criterion for a story drafts new ones for that story.",
+      "A section with an open question is not included in 'approve all'. Answering in chat raises confidence and bumps the version.",
+      "Editing text by hand bumps the version and sets editedByUser. Refine sends feedback to the agent and returns a new version."
+    ]
+  },
+  "confidence": {
+    "scale": "0-100",
+    "levels": [{"name": "high", "min": 85}, {"name": "medium", "min": 70, "max": 84}, {"name": "low", "max": 69}],
+    "colours": {"high": "success", "medium": "warning", "low": "error"}
+  },
+  "review": {
+    "maxConsecutiveFailures": 3,
+    "onEscalation": {"storyLane": ["userCommittedFix"], "systemLane": ["fix", "deferToKnownDefects", "notABug"]},
+    "systemTestsUnlockedWhen": "every story lane is settled AND the integration merge is clean or resolved",
+    "verdictConfidence": "each cycle carries the agent's confidence in its verdict"
+  },
+  "integrationMerge": {
+    "branch": "integration/release-1",
+    "states": ["idle", "merging", "conflict", "testing", "resolved", "failed", "rolledback"],
+    "conflictActions": ["acceptAgentResolution", "editResolution", "keepOurs", "keepTheirs", "abortAndRollback"],
+    "rollback": "restore the latest checkpoint where every test was green, keep feature branches, reset system test lanes",
+    "checkpoints": ["main baseline", "all feature branches reviewed", "integration branch merged"]
+  },
+  "api": {
+    "decide": "POST /steps/:step/items/:id/decision",
+    "refine": "POST /steps/:step/items/:id/refine -> new text",
+    "chat": "POST /chat/:scope (brd | settings | item) -> next clarifying question",
+    "runReview": "POST /review/lanes/:id/run",
+    "triage": "POST /review/lanes/:id/triage",
+    "deploy": "POST /release/:stage",
+    "suggestedAdditions": [
+      "PATCH /steps/:step/items/:id  (user edit of body)",
+      "POST /steps/:step/items/approve  (approve selected: ids[])",
+      "POST /review/merge  and  POST /review/merge/resolve  and  POST /review/rollback",
+      "GET /runs  and  GET /runs/:id  (BRD run history)"
+    ]
+  }
+}
