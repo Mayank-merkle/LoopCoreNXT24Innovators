@@ -8,9 +8,10 @@ import {
   type CustomJWTAuthorizerConfig,
   type HarnessDeploymentConfig,
 } from '@aws/agentcore-cdk';
-import { CfnOutput, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { Construct } from 'constructs';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -201,6 +202,42 @@ export class AgentCoreStack extends Stack {
       for (const env of this.application.environments.values()) {
         env.runtime.addEnvironmentVariable(key, value);
       }
+    }
+
+    // Invoke proxy: a browser can't hold the IAM creds invoke_agent_runtime
+    // needs (SigV4), so this Lambda is the one server-side hop that does —
+    // its execution role is the only thing granted
+    // bedrock-agentcore:InvokeAgentRuntime, and it's exposed to the
+    // frontend via a public Function URL (no API Gateway — that's a
+    // separate service outside this project's allowed-services list;
+    // Function URLs are a built-in Lambda feature). Replaces the
+    // throwaway /tmp/agentcore_client.py dev script with a real deployed
+    // service the Next.js app can actually call.
+    const environments = [...this.application.environments.values()];
+    const primaryRuntimeArn = environments[0]?.runtime.runtimeArn;
+    if (primaryRuntimeArn) {
+      const invokeProxyFn = new lambda.Function(this, 'InvokeProxyFunction', {
+        runtime: lambda.Runtime.PYTHON_3_12,
+        handler: 'index.handler',
+        // dist/lib -> dist -> cdk -> agentcore -> lambda/invoke-proxy (see readEnvLocal's
+        // comment above for why this is three levels, not two).
+        code: lambda.Code.fromAsset(path.join(__dirname, '..', '..', '..', 'lambda', 'invoke-proxy')),
+        timeout: Duration.seconds(870),
+        memorySize: 256,
+        environment: { AGENT_RUNTIME_ARN: primaryRuntimeArn },
+      });
+      for (const env of environments) {
+        env.runtime.grantInvoke(invokeProxyFn);
+      }
+      const invokeProxyUrl = invokeProxyFn.addFunctionUrl({
+        authType: lambda.FunctionUrlAuthType.NONE,
+        cors: {
+          allowedOrigins: ['*'],
+          allowedMethods: [lambda.HttpMethod.ALL],
+          allowedHeaders: ['*'],
+        },
+      });
+      new CfnOutput(this, 'InvokeProxyUrl', { value: invokeProxyUrl.url });
     }
 
     // Create payment infrastructure via CFN constructs
