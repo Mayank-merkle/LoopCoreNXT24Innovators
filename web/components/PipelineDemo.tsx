@@ -72,6 +72,7 @@ export default function PipelineDemo() {
   const [running, setRunning] = useState(false);
   const [stopAfter, setStopAfter] = useState<Stage>("operate");
   const [expanded, setExpanded] = useState<Stage | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
   const cancelRef = useRef(false);
 
   function patchStage(stage: Stage, patch: Partial<StageState>) {
@@ -118,7 +119,16 @@ export default function PipelineDemo() {
 
     let res: any = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      res = await callAgent(payload);
+      try {
+        res = await callAgent(payload);
+      } catch (err: any) {
+        // A thrown fetch() (network error, CORS, a browser extension
+        // patching window.fetch, etc.) must be caught here, not left to
+        // propagate — otherwise it aborts the whole run silently and
+        // leaves the UI stuck on "Running…" forever with `running` never
+        // reset to false.
+        res = { ok: false, error: `Request failed: ${err?.message || err}` };
+      }
       if (res && res.ok !== false) break;
       if (attempt < MAX_ATTEMPTS) {
         patchStage(stage, { status: "running", error: `Attempt ${attempt} failed, retrying…` });
@@ -151,21 +161,35 @@ export default function PipelineDemo() {
     setFeatureId(fid);
     setStages(initialStages());
     setRunning(true);
+    setRunError(null);
     cancelRef.current = false;
 
-    if (repoUrl.trim()) {
-      await callAgent({ action: "set_repo_url", feature_id: fid, repo_url: repoUrl.trim() });
-    }
+    try {
+      if (repoUrl.trim()) {
+        const res = await callAgent({ action: "set_repo_url", feature_id: fid, repo_url: repoUrl.trim() });
+        if (!res || res.ok === false) {
+          setRunError(`Failed to set repo URL: ${res?.error || "unknown error"}`);
+          return;
+        }
+      }
 
-    const stopIdx = STAGE_ORDER.indexOf(stopAfter);
-    for (let i = 0; i < STAGE_ORDER.length; i++) {
-      if (cancelRef.current) break;
-      const stage = STAGE_ORDER[i];
-      const ok = await runOneStage(fid, stage);
-      if (!ok) break;
-      if (i === stopIdx) break;
+      const stopIdx = STAGE_ORDER.indexOf(stopAfter);
+      for (let i = 0; i < STAGE_ORDER.length; i++) {
+        if (cancelRef.current) break;
+        const stage = STAGE_ORDER[i];
+        const ok = await runOneStage(fid, stage);
+        if (!ok) break;
+        if (i === stopIdx) break;
+      }
+    } catch (err: any) {
+      // Same reasoning as the retry loop in runOneStage: an uncaught throw
+      // here (e.g. the set_repo_url fetch itself failing) must not escape
+      // this function, or `running` is never reset and the UI looks stuck
+      // forever with no visible error.
+      setRunError(`Request failed: ${err?.message || err}`);
+    } finally {
+      setRunning(false);
     }
-    setRunning(false);
   }
 
   function stop() {
@@ -237,6 +261,7 @@ export default function PipelineDemo() {
             </span>
           )}
         </div>
+        {runError && <div className="note" style={{ marginTop: 10 }}>{runError}</div>}
       </div>
 
       <div className="card wrap">

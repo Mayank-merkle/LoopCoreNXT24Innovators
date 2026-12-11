@@ -207,24 +207,62 @@ def _push(repo_dir: Path, feature_id: str, *, force: bool = False) -> None:
     No-ops silently if no remote is configured for this feature (neither a
     per-feature repo_url nor the global LOOPCORE_REPO_URL) — that's the
     local-scratch fallback where there's nothing to push to.
+
+    A plain push can still get rejected as non-fast-forward even right
+    after _sync_to_remote — e.g. Build/run_direct_task hands the agent its
+    own shell tool, and an unsupervised `git` command it runs mid-task can
+    move local refs out from under the deterministic commit made here (hit
+    live, repeatedly, with no other pusher involved — origin never actually
+    advanced). Since this branch is owned exclusively by this pipeline (see
+    module docstring) and this commit is the one deterministic, just-made
+    record of this attempt's real diff, retrying once with --force instead
+    of surfacing the rejection is correct here, not just expedient: there is
+    never a concurrent legitimate writer to lose work to.
     """
     if not _resolve_repo_url(feature_id):
         return
     git_env = _auth_env()
     branch = _branch_name(feature_id)
-    args = ["push", "-u", "origin", f"HEAD:{branch}"]
-    if force:
-        args.insert(1, "--force")
-    result = subprocess.run(
-        ["git", *args],
-        cwd=str(repo_dir),
-        capture_output=True,
-        text=True,
-        timeout=_GIT_TIMEOUT,
-        env=git_env,
-    )
+
+    def _try(use_force: bool) -> subprocess.CompletedProcess:
+        args = ["push", "-u", "origin", f"HEAD:{branch}"]
+        if use_force:
+            args.insert(1, "--force")
+        return subprocess.run(
+            ["git", *args], cwd=str(repo_dir), capture_output=True, text=True, timeout=_GIT_TIMEOUT, env=git_env
+        )
+
+    result = _try(force)
+    if result.returncode != 0 and not force:
+        result = _try(True)
     if result.returncode != 0:
         raise RuntimeError(f"Failed to push workspace branch '{branch}': {result.stderr.strip()}")
+
+
+def _sync_to_remote(repo_dir: Path, feature_id: str) -> None:
+    """Fast-forward the already-cloned workspace to origin's current tip.
+
+    AgentCore can route two calls for the same feature_id to two different
+    warm containers, each with its own /tmp clone from whenever that
+    container last touched this feature. Without this, the one with the
+    older local clone commits on top of stale history and its push gets
+    rejected as a non-fast-forward (hit live: two containers both holding
+    a 'pagination-demo' clone, one several commits behind the other).
+    Resetting straight to origin's tip — not merging — is deliberate: this
+    branch exists only for this pipeline to write to, so there's never a
+    local-only commit worth preserving over what's already pushed.
+    """
+    if not _resolve_repo_url(feature_id):
+        return
+    git_env = _auth_env()
+    branch = _branch_name(feature_id)
+    fetch = _run_git(repo_dir, "fetch", "origin", branch, env=git_env)
+    if fetch.returncode != 0:
+        return  # best-effort — a transient fetch failure shouldn't block the run
+    remote_ref = _run_git(repo_dir, "rev-parse", "--verify", f"origin/{branch}")
+    if remote_ref.returncode != 0:
+        return  # branch not on origin yet (e.g. first run before any push) — nothing to sync to
+    _run_git(repo_dir, "checkout", "-B", branch, f"origin/{branch}")
 
 
 def get_workspace(feature_id: str) -> Path:
@@ -237,15 +275,21 @@ def get_workspace(feature_id: str) -> Path:
     safe_id = _SAFE_ID.sub("_", feature_id)
     repo_dir = _WORKSPACE_ROOT / safe_id
     if (repo_dir / ".git").exists():
+        _sync_to_remote(repo_dir, feature_id)
         return repo_dir
 
     repo_url = _resolve_repo_url(feature_id)
     if repo_url:
-        seed_dir = _seed_dir_for(repo_url)
-        if seed_dir is not None:
-            _seed_clone(repo_dir, repo_url, feature_id, seed_dir)
-        else:
-            _clone(repo_dir, repo_url, feature_id)
+        # The bundled-seed shortcut (_seed_dir_for/_seed_clone) used to run
+        # unconditionally here while this environment's outbound git access
+        # to GitHub was unproven. It's now confirmed working (real clones,
+        # fetches and pushes all succeed), and the shortcut has become
+        # actively harmful: a fresh container seeding from the frozen
+        # bundled copy instead of real origin history starts from stale
+        # content with no shared ancestor, so a toggle-style instruction run
+        # on a new container silently ignores every real commit a previous
+        # run already pushed. Always clone from origin now.
+        _clone(repo_dir, repo_url, feature_id)
         return repo_dir
 
     # No repo configured — fall back to the old empty-scratch-repo behavior

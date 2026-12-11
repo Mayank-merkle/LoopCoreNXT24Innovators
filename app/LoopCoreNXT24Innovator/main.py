@@ -182,6 +182,51 @@ def _build_test_tools() -> list:
         return []
 
 
+def run_direct_task(feature_id: str, instruction: str) -> dict:
+    """Run one free-form instruction directly against a feature's git workspace.
+
+    Skips the Research->...->Deploy ceremony entirely — no scope, stories, or
+    criteria needed first. For a demo button where a presenter just types
+    what they want done in plain English against an existing branch (see
+    pipeline_workspace._branch_name) and wants the agent's raw output back,
+    not a walk through the full staged pipeline.
+    """
+    workspace_dir = pipeline_workspace.get_workspace(feature_id)
+    tools = _build_code_tools()
+    input_payload = {
+        "instruction": instruction,
+        "workspace_dir": str(workspace_dir),
+        "code_tools_available": bool(tools),
+    }
+    system_prompt = (
+        "You are a software engineer with file and shell tools rooted at workspace_dir. "
+        "Look at whatever code in that directory is relevant, make the change the instruction "
+        "describes directly on disk, then reply with JSON only (no prose, no markdown fence): "
+        '{"summary": "...", "diff": "...", "files_changed": ["..."], "findings": ["..."]}'
+    )
+    agent = Agent(model=load_model(), system_prompt=system_prompt, tools=tools)
+    prompt = f"Input:\n{json.dumps(input_payload, indent=2)}"
+    result = agent(prompt)
+    raw_text = str(result)
+    try:
+        parsed = _parse_json_response(raw_text)
+    except json.JSONDecodeError:
+        parsed = {"summary": raw_text, "diff": None, "files_changed": [], "findings": []}
+
+    # Same reasoning as run_stage's build branch: commit deterministically
+    # here rather than trusting the model's own account of what it changed.
+    commit_sha = pipeline_workspace.commit_all(
+        feature_id, message=f"direct: {feature_id} — {str(parsed.get('summary', ''))[:72]}"
+    )
+    parsed["commit_sha"] = commit_sha
+    if commit_sha is None:
+        parsed.setdefault("findings", []).append(
+            "No files were actually written to the workspace — the 'diff' above is narration, not an applied change."
+        )
+    parsed["feature_id"] = feature_id
+    return _decimal_to_native(parsed)
+
+
 def run_stage(
     feature_id: str, stage: str, brief: str | None = None, app_url: str | None = None, feedback: str | None = None
 ) -> dict:
@@ -931,6 +976,16 @@ def _handle_action(payload: dict) -> dict:
         except PipelineError as exc:
             return {"ok": False, "error": str(exc)}
 
+    if action == "run_direct_task":
+        instruction = payload.get("instruction")
+        if not instruction:
+            return {"ok": False, "error": "run_direct_task requires an 'instruction'"}
+        try:
+            result = run_direct_task(feature_id, instruction)
+            return {"ok": True, "result": result}
+        except Exception as exc:  # noqa: BLE001 - surface clone/agent/commit failures as JSON, not a 500
+            return {"ok": False, "error": str(exc)}
+
     if action == "set_repo_url":
         repo_url = payload.get("repo_url")
         if not repo_url:
@@ -1056,7 +1111,7 @@ def _handle_action(payload: dict) -> dict:
 
     return {
         "ok": False,
-        "error": f"Unknown action '{action}'. Expected run_stage | approve | reject | "
+        "error": f"Unknown action '{action}'. Expected run_stage | run_direct_task | approve | reject | "
         "approve_item | lock_scope | set_repo_url | reset_stage | start_conversation | send_message | "
         "finalize_conversation | run_evaluator | run_criteria_with_bounceback | run_self_healing_loop | "
         "get_state | get_loop_report | get_traceability_matrix.",

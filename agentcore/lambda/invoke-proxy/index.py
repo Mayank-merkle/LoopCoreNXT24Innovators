@@ -18,11 +18,12 @@ import boto3
 from botocore.config import Config
 
 _ARN = os.environ["AGENT_RUNTIME_ARN"]
-_CORS_HEADERS = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-}
+# CORS is owned entirely by the Function URL's own `cors` config in the CDK
+# stack — it already intercepts OPTIONS preflights before Lambda runs and
+# injects Access-Control-Allow-* on every response. Setting the same headers
+# here too used to make every real response carry two values for
+# Access-Control-Allow-Origin ("*" plus the actual Origin), which curl/boto3
+# don't mind but which browsers reject outright as an invalid CORS response.
 
 # Bedrock AgentCore calls are real multi-step agent runs (several LLM calls
 # plus tool use) — far longer than the default ~60s read timeout. Keep this
@@ -84,7 +85,7 @@ def _parse_agent_response(raw: bytes) -> dict:
 def _response(status: int, body: dict) -> dict:
     return {
         "statusCode": status,
-        "headers": {"Content-Type": "application/json", **_CORS_HEADERS},
+        "headers": {"Content-Type": "application/json"},
         "body": json.dumps(body),
     }
 
@@ -92,7 +93,7 @@ def _response(status: int, body: dict) -> dict:
 def handler(event, context):
     method = event.get("requestContext", {}).get("http", {}).get("method", "POST")
     if method == "OPTIONS":
-        return {"statusCode": 204, "headers": _CORS_HEADERS, "body": ""}
+        return {"statusCode": 204, "body": ""}
 
     try:
         payload = json.loads(event.get("body") or "{}")
